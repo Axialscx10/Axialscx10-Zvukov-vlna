@@ -251,7 +251,9 @@ fun PlaylistDetailScreen(
     val tracks = remember(allTracks, selectedAlbumFilterId, selectedArtistFilterName, activeSubGenreSpec, artistAlbums, q) {
         var result = allTracks
         if (activeSubGenreSpec != null) {
-            result = result.filter { SmartGenreCatalog.matchesTrack(it, activeSubGenreSpec) }
+            result = SmartGenreCatalog.interleaveByArtist(
+                result.filter { SmartGenreCatalog.matchesTrack(it, activeSubGenreSpec) }
+            )
         }
         selectedAlbumFilterId?.let { selId ->
             val rawAlbumId = selId.removePrefix("al:").removePrefix("al_group:")

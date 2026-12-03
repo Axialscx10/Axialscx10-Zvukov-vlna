@@ -721,4 +721,75 @@ object SmartGenreCatalog {
         }
         return result.toList()
     }
+
+    /**
+     * Checks if an artist name matches [spec]'s artist keywords.
+     */
+    fun matchesArtistName(artistName: String, spec: SmartGenreSpec): Boolean {
+        val norm = artistName.trim().lowercase(Locale.ROOT)
+        if (norm.isBlank()) return false
+        if (norm in spec.artistKeywords) return true
+        for (kw in spec.artistKeywords) {
+            if (norm == kw || norm.contains(kw)) {
+                return true
+            }
+        }
+        if (spec.matchSkCzLanguage && skCzCharRegex.containsMatchIn(artistName)) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Detects all [SmartGenreSpec]s that match [track] (prioritizing specific sub-genres like Power Metal first).
+     */
+    fun findSpecsForTrack(track: TrackItem): List<SmartGenreSpec> {
+        return specs.filter { matchesTrack(track, it) }
+    }
+
+    /**
+     * Round-robin interleaves [tracks] by artist so playback alternates across bands
+     * ("Best of Genre" radio style) instead of playing 30-50 tracks from a single band in a row.
+     */
+    fun interleaveByArtist(
+        tracks: List<TrackItem>,
+        maxPerArtist: Int = Int.MAX_VALUE,
+        prioritizeArtistOutside: String? = null
+    ): List<TrackItem> {
+        if (tracks.size <= 2) return tracks
+        val excludedNorm = prioritizeArtistOutside?.trim()?.lowercase(Locale.ROOT).orEmpty()
+
+        val buckets = linkedMapOf<String, ArrayDeque<TrackItem>>()
+        for (t in tracks) {
+            val key = t.artist.trim().lowercase(Locale.ROOT).ifBlank {
+                if (t.title.contains(" - ")) t.title.substringBefore(" - ").trim().lowercase(Locale.ROOT)
+                else "unknown_${t.id}"
+            }
+            val queue = buckets.getOrPut(key) { ArrayDeque() }
+            if (queue.size < maxPerArtist) {
+                queue.addLast(t)
+            }
+        }
+
+        // Put other bands before the currently playing band so "Podobné" starts with fresh bands
+        val orderedKeys = if (excludedNorm.isNotBlank() && excludedNorm in buckets && buckets.size > 1) {
+            buckets.keys.filter { it != excludedNorm } + excludedNorm
+        } else {
+            buckets.keys.toList()
+        }
+
+        val result = ArrayList<TrackItem>(tracks.size)
+        var addedAny = true
+        while (addedAny) {
+            addedAny = false
+            for (key in orderedKeys) {
+                val q = buckets[key] ?: continue
+                if (q.isNotEmpty()) {
+                    result.add(q.removeFirst())
+                    addedAny = true
+                }
+            }
+        }
+        return result
+    }
 }

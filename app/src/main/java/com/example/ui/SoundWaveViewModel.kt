@@ -1227,7 +1227,7 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         relatedJob?.cancel()
         _uiState.update { it.copy(relatedLoading = true) }
         relatedJob = launchApi(onError = { _uiState.update { s -> s.copy(relatedLoading = false) } }) { a ->
-            val similar = a.similarSongs(track.id, 20)
+            val similar = a.similarSongs(track, 25)
             _uiState.update { st ->
                 if (st.currentTrack.id == track.id) st.copy(relatedTracks = similar, relatedLoading = false) else st
             }

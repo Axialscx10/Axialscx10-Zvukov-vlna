@@ -515,9 +515,141 @@ class SubsonicApi(
         }
     }
 
-    suspend fun similarSongs(id: String, count: Int = 20): List<TrackItem> {
-        val r = call("getSimilarSongs2", listOf("id" to id, "count" to count.toString()))
-        return r.optJSONObject("similarSongs2")?.arr("song").orEmpty().map(::songFrom)
+    /**
+     * Discovers matching bands in the user's actual server library for [spec] (e.g. Power Metal)
+     * and fetches their top/best tracks in parallel so genre mixes and "Podobné" play a true
+     * multi-band "Best of" selection instead of getting stuck on a single band.
+     */
+    suspend fun fetchBestTracksForGenreSpec(
+        spec: SmartGenreSpec,
+        maxArtists: Int = 10,
+        perArtist: Int = 6,
+        excludeArtist: String? = null
+    ): List<TrackItem> = withContext(Dispatchers.IO) {
+        val allArtists = try { artists() } catch (_: Exception) { emptyList() }
+        val excludedNorm = excludeArtist?.trim()?.lowercase(Locale.ROOT).orEmpty()
+
+        val matchingServerArtists = allArtists
+            .filter { SmartGenreCatalog.matchesArtistName(it.name, spec) }
+            .sortedWith(
+                compareBy<ArtistItem> { it.name.trim().lowercase(Locale.ROOT) == excludedNorm }
+                    .thenBy { it.name.lowercase(Locale.ROOT) }
+            )
+            .take(maxArtists)
+
+        if (matchingServerArtists.isEmpty()) return@withContext emptyList()
+
+        coroutineScope {
+            matchingServerArtists.map { artist ->
+                async(Dispatchers.IO) {
+                    val topSongs = try {
+                        val r = call(
+                            "getTopSongs",
+                            listOf("artist" to artist.name, "count" to perArtist.toString())
+                        )
+                        r.optJSONObject("topSongs")?.arr("song").orEmpty().map(::songFrom)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    if (topSongs.isNotEmpty()) {
+                        topSongs.take(perArtist)
+                    } else {
+                        try {
+                            val r = call(
+                                "search3",
+                                listOf(
+                                    "query" to artist.name,
+                                    "artistCount" to "0",
+                                    "albumCount" to "0",
+                                    "songCount" to (perArtist * 2).toString()
+                                )
+                            )
+                            val found = r.optJSONObject("searchResult3")?.arr("song").orEmpty().map(::songFrom)
+                            found.filter { t ->
+                                t.artist.contains(artist.name, ignoreCase = true) ||
+                                    SmartGenreCatalog.matchesTrack(t, spec)
+                            }.take(perArtist)
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                }
+            }.flatMap { it.await() }
+        }.distinctBy { it.id }
+    }
+
+    suspend fun similarSongs(id: String, count: Int = 20): List<TrackItem> =
+        similarSongs(TrackItem(id = id, title = "", artist = "", album = "", duration = "", badge = "", imageUrl = ""), count)
+
+    /**
+     * Smart "Podobné" (Related / Similar Songs) algorithm:
+     * 1. Queries Navidrome's `getSimilarSongs2`.
+     * 2. Detects when Navidrome returns mostly the exact same band (common when Last.fm agent is offline)
+     *    and enriches the mix with top tracks from other bands in the same genre/sub-genre (e.g. Power Metal).
+     * 3. Caps tracks per band and interleaves round-robin across artists so every consecutive track is a different band.
+     */
+    suspend fun similarSongs(track: TrackItem, count: Int = 25): List<TrackItem> = withContext(Dispatchers.IO) {
+        if (track.id.isBlank()) return@withContext emptyList()
+
+        val rawSimilar = try {
+            val r = call("getSimilarSongs2", listOf("id" to track.id, "count" to (count * 2).toString()))
+            r.optJSONObject("similarSongs2")?.arr("song").orEmpty().map(::songFrom)
+        } catch (_: Exception) {
+            emptyList()
+        }.filter { it.id != track.id }
+
+        val currentArtistNorm = track.artist.trim().lowercase(Locale.ROOT)
+        val otherArtistCount = rawSimilar
+            .map { it.artist.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() && it != currentArtistNorm }
+            .distinct()
+            .size
+
+        val matchingSpecs = if (track.artist.isNotBlank() || track.title.isNotBlank()) {
+            SmartGenreCatalog.findSpecsForTrack(track)
+        } else {
+            emptyList()
+        }
+        val primarySpec = matchingSpecs.firstOrNull()
+
+        val genreBandTracks = if (primarySpec != null && otherArtistCount < 5) {
+            try {
+                val fromBands = fetchBestTracksForGenreSpec(
+                    spec = primarySpec,
+                    maxArtists = 10,
+                    perArtist = 4,
+                    excludeArtist = track.artist
+                )
+                val fromPool = cachedTrackPool.orEmpty()
+                    .filter { it.id != track.id && SmartGenreCatalog.matchesTrack(it, primarySpec) }
+                (fromBands + fromPool).distinctBy { it.id }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        val combined = (rawSimilar + genreBandTracks)
+            .filter { it.id != track.id }
+            .distinctBy { it.id }
+
+        val fallbackTracks = if (combined.size < 8) {
+            try {
+                randomSongs(size = count).filter { it.id != track.id }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        val allCandidates = (combined + fallbackTracks).distinctBy { it.id }
+        SmartGenreCatalog.interleaveByArtist(
+            tracks = allCandidates,
+            maxPerArtist = 3,
+            prioritizeArtistOutside = track.artist
+        ).take(count)
     }
 
     /**
@@ -813,9 +945,25 @@ class SubsonicApi(
             tracksByTagDeferred.await() to albumsByTagDeferred.await()
         }
 
-        // Only query the smart catalog pool if direct server genre tags returned fewer than 40 tracks!
-        // This makes large server genres (like Rock) open almost instantaneously on Android TV.
-        val smartPoolTracks = if (spec != null && tracksByTag.size < 40) {
+        val distinctTagArtists = tracksByTag
+            .map { it.artist.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        // Query matching bands on the server + smart catalog pool whenever raw ID3 genre tags
+        // return fewer than 60 tracks OR cover fewer than 6 distinct bands (e.g. when only 1 band
+        // has the literal "Power Metal" ID3 tag while other Power Metal bands are tagged "Rock"/"Metal").
+        val smartBandTracks = if (spec != null && (tracksByTag.size < 60 || distinctTagArtists.size < 6)) {
+            try {
+                fetchBestTracksForGenreSpec(spec, maxArtists = 14, perArtist = 8)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        val smartPoolTracks = if (spec != null && (tracksByTag.size + smartBandTracks.size) < 60) {
             try {
                 getOrLoadCatalogPool().filter { SmartGenreCatalog.matchesTrack(it, spec) }
             } catch (_: Exception) {
@@ -835,9 +983,9 @@ class SubsonicApi(
             emptyList()
         }
 
-        var tracks = (tracksByTag + smartPoolTracks)
-            .distinctBy { it.id }
-            .take(maxTracks)
+        var tracks = SmartGenreCatalog.interleaveByArtist(
+            (smartBandTracks + tracksByTag + smartPoolTracks).distinctBy { it.id }
+        ).take(maxTracks)
         var apiAlbums = (albumsByTag + smartPoolAlbums)
             .distinctBy { it.id }
 
@@ -847,14 +995,16 @@ class SubsonicApi(
                 val rescued = getOrLoadCatalogPool().filter { t ->
                     SmartGenreCatalog.normalize("${t.artist} ${t.album} ${t.title}").contains(normGenre)
                 }
-                tracks = (tracks + rescued).distinctBy { it.id }.take(maxTracks)
+                tracks = SmartGenreCatalog.interleaveByArtist(
+                    (tracks + rescued).distinctBy { it.id }
+                ).take(maxTracks)
             } catch (_: Exception) { }
         }
 
         if (tracks.isEmpty() && apiAlbums.isEmpty()) {
             try {
                 val sr = search(spec?.title ?: genre, artistCount = 30, albumCount = 80, songCount = 300)
-                tracks = sr.tracks
+                tracks = SmartGenreCatalog.interleaveByArtist(sr.tracks)
                 apiAlbums = sr.albums
             } catch (_: Exception) {
                 // Keep empty

@@ -346,9 +346,11 @@ class PlaybackService : MediaSessionService() {
                     applyPlayerVolume()
                     AudioEffectsManager.onPlaybackResumed()
                     if (player.playbackState == Player.STATE_BUFFERING) {
+                        TrackPrefetchManager.cancelAll()
                         armBufferingWatchdog()
+                    } else if (player.playbackState == Player.STATE_READY) {
+                        scheduleUpcomingPrefetch()
                     }
-                    scheduleUpcomingPrefetch()
                 } else {
                     cancelNetworkRecovery()
                     cancelBufferingWatchdog()
@@ -365,6 +367,8 @@ class PlaybackService : MediaSessionService() {
                         scheduleUpcomingPrefetch()
                     }
                     Player.STATE_BUFFERING -> {
+                        // Give 100% of network bandwidth to the currently playing track while it buffers
+                        TrackPrefetchManager.cancelAll()
                         if (player.playWhenReady) {
                             armBufferingWatchdog()
                         } else {
@@ -395,19 +399,29 @@ class PlaybackService : MediaSessionService() {
                 syncReplayGainFromMediaItem(mediaItem)
                 applyPlayerVolume()
                 notifyWidgetUpdate()
-                scheduleUpcomingPrefetch()
+                if (player.playbackState == Player.STATE_READY) {
+                    scheduleUpcomingPrefetch()
+                } else {
+                    TrackPrefetchManager.cancelAll()
+                }
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                scheduleUpcomingPrefetch()
+                if (player.playbackState == Player.STATE_READY) {
+                    scheduleUpcomingPrefetch()
+                }
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-                scheduleUpcomingPrefetch(forceRestart = true)
+                if (player.playbackState == Player.STATE_READY) {
+                    scheduleUpcomingPrefetch(forceRestart = true)
+                }
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
-                scheduleUpcomingPrefetch(forceRestart = true)
+                if (player.playbackState == Player.STATE_READY) {
+                    scheduleUpcomingPrefetch(forceRestart = true)
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -446,7 +460,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun scheduleUpcomingPrefetch(forceRestart: Boolean = false) {
-        if (!::player.isInitialized || player.mediaItemCount <= 1) return
+        if (!::player.isInitialized ||
+            player.mediaItemCount <= 1 ||
+            player.playbackState != Player.STATE_READY
+        ) {
+            return
+        }
         val timeline = player.currentTimeline
         if (timeline.isEmpty) return
         val currentIdx = player.currentMediaItemIndex

@@ -399,7 +399,7 @@ fun SoundWaveApp(
                                 onOpenStreamingSettings = { viewModel.navigateTo(AppScreen.UPGRADE_STREAMING) },
                                 onQueueItemClick = { viewModel.playQueueIndex(it) },
                                 onRelatedClick = { track ->
-                                    viewModel.playTrack(track, from = "Podobné skladby")
+                                    viewModel.playTrack(track, context = uiState.relatedTracks, from = "Podobné skladby")
                                 },
                                 onOpenSleepTimer = { viewModel.setShowSleepTimerModal(true) },
                                 onDownloadCurrentTrack = { viewModel.downloadTrack(uiState.currentTrack) },
