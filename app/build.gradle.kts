@@ -31,6 +31,15 @@ android {
         keyPassword = keyPwd
       }
     }
+    create("debugConfig") {
+      val debugKs = file("${rootDir}/debug.keystore")
+      if (debugKs.exists()) {
+        storeFile = debugKs
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
+    }
   }
 
   buildTypes {
@@ -48,7 +57,10 @@ android {
       }
     }
     debug {
-      // Uses Android SDK's default debug keystore (~/.android/debug.keystore) so clean clones build immediately
+      val debugSign = signingConfigs.getByName("debugConfig")
+      if (debugSign.storeFile != null) {
+        signingConfig = debugSign
+      }
     }
   }
 
@@ -112,11 +124,17 @@ dependencies {
 }
 
 tasks.register<Copy>("exportDebugApk") {
+  dependsOn("assembleDebug")
   from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
   into("${rootDir}/store-assets")
-  rename { "SoundWave-v${android.defaultConfig.versionName}.apk" }
+  rename { "SoundWave-v33.0.apk" }
   doFirst {
-    file("${rootDir}/store-assets").listFiles()?.filter { it.extension == "apk" }?.forEach { it.delete() }
+    val existing = file("${rootDir}/store-assets").listFiles()?.map { "${it.name} (${it.length()})" }
+    println("BEFORE COPY store-assets: $existing")
+  }
+  doLast {
+    val dst = file("${rootDir}/store-assets/SoundWave-v33.0.apk")
+    println("AFTER COPY DST exists=${dst.exists()} size=${dst.length()} path=${dst.absolutePath}")
   }
 }
 
