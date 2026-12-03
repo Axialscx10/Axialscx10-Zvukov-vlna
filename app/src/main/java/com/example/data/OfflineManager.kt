@@ -2,15 +2,16 @@ package com.example.data
 
 import android.content.Context
 import android.os.Environment
+import com.example.playback.MediaCacheManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -56,40 +57,40 @@ class OfflineManager(private val context: Context) {
         val targetFile = getAudioFile(track.id)
         val tempFile = File(tracksDir, "track_${track.id}.tmp")
 
-        var conn: HttpURLConnection? = null
         try {
-            conn = URL(downloadUrl).openConnection() as HttpURLConnection
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 40_000
-            conn.requestMethod = "GET"
-            conn.connect()
+            val client = MediaCacheManager.getOkHttpClient().newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder().url(downloadUrl).build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext false
+                }
+                val body = resp.body ?: return@withContext false
+                val contentType = (body.contentType()?.toString() ?: resp.header("Content-Type").orEmpty())
+                    .lowercase(Locale.ROOT)
+                if (contentType.startsWith("text/") ||
+                    contentType.contains("application/json") ||
+                    contentType.contains("application/xml")
+                ) {
+                    return@withContext false
+                }
 
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                return@withContext false
-            }
+                val totalBytes = body.contentLength()
+                var bytesReadTotal = 0L
 
-            val contentType = conn.contentType.orEmpty().lowercase(Locale.ROOT)
-            if (contentType.startsWith("text/") ||
-                contentType.contains("application/json") ||
-                contentType.contains("application/xml")
-            ) {
-                return@withContext false
-            }
-
-            val totalBytes = conn.contentLengthLong
-            var bytesReadTotal = 0L
-
-            conn.inputStream.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var read: Int
-                    while (input.read(buffer).also { read = it } != -1) {
-                        coroutineContext.ensureActive()
-                        output.write(buffer, 0, read)
-                        bytesReadTotal += read
-                        if (totalBytes > 0L) {
-                            onProgress((bytesReadTotal.toFloat() / totalBytes).coerceIn(0f, 1f))
+                body.byteStream().use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            coroutineContext.ensureActive()
+                            output.write(buffer, 0, read)
+                            bytesReadTotal += read
+                            if (totalBytes > 0L) {
+                                onProgress((bytesReadTotal.toFloat() / totalBytes).coerceIn(0f, 1f))
+                            }
                         }
                     }
                 }
@@ -107,11 +108,9 @@ class OfflineManager(private val context: Context) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             tempFile.delete()
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             tempFile.delete()
             false
-        } finally {
-            conn?.disconnect()
         }
     }
 

@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.TrackItem
 import com.example.data.formatMs
+import kotlin.math.roundToInt
 import com.example.isTelevision
 import com.example.ui.SoundWaveUiState
 import com.example.ui.components.AnimatedEqualizerBars
@@ -129,13 +130,13 @@ fun NowPlayingScreen(
     onShareTrack: (TrackItem) -> Unit = {},
     onOpenTrackMenu: (TrackItem) -> Unit = {},
     onRemoveFromQueue: (Int) -> Unit = {},
-    onClearUpcomingQueue: () -> Unit = {}
+    onClearUpcomingQueue: () -> Unit = {},
+    onSelectTvVisualizerMode: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isTv = remember(context) { isTelevision(context) }
-    var visualizerModeId by rememberSaveable { mutableStateOf(TvVisualizerMode.SPECTRUM.id) }
-    val visualizerMode = remember(visualizerModeId) {
-        TvVisualizerMode.entries.firstOrNull { it.id == visualizerModeId } ?: TvVisualizerMode.SPECTRUM
+    val visualizerMode = remember(uiState.tvVisualizerModeId) {
+        TvVisualizerMode.fromId(uiState.tvVisualizerModeId)
     }
     var showFullscreenVisualizer by rememberSaveable { mutableStateOf(false) }
 
@@ -270,8 +271,8 @@ fun NowPlayingScreen(
                             uiState = uiState,
                             visualizerMode = visualizerMode,
                             accentColor = dynamicTopColor,
-                            onCycleMode = { visualizerModeId = visualizerMode.next().id },
-                            onSelectMode = { visualizerModeId = it.id },
+                            onCycleMode = { onSelectTvVisualizerMode(visualizerMode.next().id) },
+                            onSelectMode = { onSelectTvVisualizerMode(it.id) },
                             onOpenFullscreen = { showFullscreenVisualizer = true },
                             onOpenArtistDetail = onOpenArtistDetail,
                             onOpenAlbumDetail = onOpenAlbumDetail
@@ -568,9 +569,14 @@ fun NowPlayingScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Waveform & Progress Scrubber
+                // Waveform & Progress Scrubber (shows played + pre-buffered progress)
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    val activeBarCount = (uiState.playbackProgress * waveformHeights.size).toInt().coerceIn(1, waveformHeights.size)
+                    val activeBarCount = (uiState.playbackProgress * (waveformHeights.size - 1))
+                        .roundToInt()
+                        .coerceIn(0, waveformHeights.lastIndex)
+                    val bufferedBarCount = (uiState.bufferedProgress * (waveformHeights.size - 1))
+                        .roundToInt()
+                        .coerceIn(0, waveformHeights.lastIndex)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -617,12 +623,18 @@ fun NowPlayingScreen(
                                 }
                             } else {
                                 val isPlayed = idx < activeBarCount
+                                val isBuffered = idx <= bufferedBarCount
+                                val barTint = when {
+                                    isPlayed -> PrimaryContainer
+                                    isBuffered -> SecondaryFixed.copy(alpha = 0.42f)
+                                    else -> SurfaceContainerHighest
+                                }
                                 Box(
                                     modifier = Modifier
                                         .width(4.dp)
                                         .height((32.dp * fraction).coerceAtLeast(6.dp))
                                         .clip(RoundedCornerShape(50))
-                                        .background(if (isPlayed) PrimaryContainer else SurfaceContainerHighest)
+                                        .background(barTint)
                                 )
                             }
                         }
@@ -887,7 +899,7 @@ fun NowPlayingScreen(
                 uiState = uiState,
                 visualizerMode = visualizerMode,
                 accentColor = dynamicTopColor,
-                onSelectMode = { visualizerModeId = it.id },
+                onSelectMode = { onSelectTvVisualizerMode(it.id) },
                 onTogglePlayPause = onTogglePlayPause,
                 onPreviousClick = onPreviousClick,
                 onNextClick = onNextClick,

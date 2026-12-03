@@ -43,6 +43,7 @@ import com.example.data.TrackItem
 import com.example.playback.AudioEffectsManager
 import com.example.playback.MediaCacheManager
 import com.example.playback.SleepTimerCoordinator
+import com.example.playback.TrackPrefetchManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -88,9 +89,14 @@ data class SoundWaveUiState(
     val isPlaying: Boolean = false,
     val isMiniPlayerDismissed: Boolean = false,
     val playbackProgress: Float = 0f,
+    val bufferedProgress: Float = 0f,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val isSeeking: Boolean = false,
+    val tvVisualizerModeId: String = "TESLA_VU",
+    val prefetchNextTracksEnabled: Boolean = true,
+    val cachedAheadCount: Int = 0,
+    val isPrefetching: Boolean = false,
     val queue: List<TrackItem> = emptyList(),
     val queueIndex: Int = -1,
     val playingFrom: String = "",
@@ -144,16 +150,15 @@ data class SoundWaveUiState(
     // Equalizer & DSP State
     val eqMasterEnabled: Boolean = true,
     val preampDb: Float = 0.0f,
-    val eqBands: List<Float> = SoundWaveCatalog.headphoneProfiles[0].eqBands,
+    val eqBands: List<Float> = SoundWaveCatalog.eqPresets["Power Metal / Heavy Metal"] ?: List(10) { 0f },
     val activePresetName: String = "Power Metal / Heavy Metal",
-    val subBassBoostDb: Float = 2.0f,
+    val subBassBoostDb: Float = 0.0f,
     val crossfeedEnabled: Boolean = false,
     val autoGainEnabled: Boolean = true,
-    val bluetoothVolumeStabilizerEnabled: Boolean = false,
 
     // AutoEQ Headphone Calibration State
     val autoEqSearchQuery: String = "",
-    val autoEqTargetCurve: String = "Harman In-Ear 2019",
+    val autoEqTargetCurve: String = "Všetky",
     val selectedHeadphone: HeadphoneProfile = SoundWaveCatalog.headphoneProfiles[0],
     val calibrationDryWetPct: Float = 100f,
     val autoPreampEnabled: Boolean = true,
@@ -204,6 +209,23 @@ fun SoundWaveUiState.exploreContent(): SearchResult =
 
 private data class StreamProfile(val format: String?, val maxBitRate: Int?, val label: String)
 
+/**
+ * Slices a queue window around [startIndex] (up to [maxSize] tracks) so starting mid-album
+ * preserves preceding tracks for the Previous button while bounding Binder IPC transaction size.
+ */
+internal fun sliceQueueWindow(
+    list: List<TrackItem>,
+    startIndex: Int,
+    maxSize: Int = 100
+): Pair<List<TrackItem>, Int> {
+    if (list.isEmpty()) return emptyList<TrackItem>() to 0
+    val safeStart = startIndex.coerceIn(0, list.lastIndex)
+    if (list.size <= maxSize) return list to safeStart
+    val windowStart = (safeStart - 20).coerceAtLeast(0).coerceAtMost(list.size - maxSize)
+    val window = list.subList(windowStart, windowStart + maxSize)
+    return window to (safeStart - windowStart)
+}
+
 class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
 
     private val settings = SettingsStore(app)
@@ -235,10 +257,11 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         connectController()
         startProgressLoop()
         observeSleepTimer()
+        observePrefetchStatus()
         refreshCacheSize()
         refreshDownloadedTracks()
         val initial = _uiState.value
-        AudioEffectsManager.setBluetoothVolumeStabilizerEnabled(initial.bluetoothVolumeStabilizerEnabled)
+        TrackPrefetchManager.enabled = initial.prefetchNextTracksEnabled
         AudioEffectsManager.setAutoGainEnabled(initial.autoGainEnabled)
         AudioEffectsManager.setSpatialEnabled(initial.crossfeedEnabled)
         AudioEffectsManager.setSubBassBoost(initial.subBassBoostDb)
@@ -252,6 +275,16 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 hydrateCatalogFromDiskCache(createdApi)
                 verifyAndLoad()
+            }
+        }
+    }
+
+    private fun observePrefetchStatus() {
+        viewModelScope.launch {
+            TrackPrefetchManager.status.collect { st ->
+                _uiState.update {
+                    it.copy(cachedAheadCount = st.cachedAheadCount, isPrefetching = st.isPrefetching)
+                }
             }
         }
     }
@@ -337,8 +370,10 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         val restoredProgress = if (restoredDur > 0L) (lastPos.toFloat() / restoredDur).coerceIn(0f, 1f) else 0f
 
         val savedPreset = settings.getString(SettingsStore.KEY_EQ_PRESET, "Power Metal / Heavy Metal")
-        val defaultBands = SoundWaveCatalog.eqPresets[savedPreset] ?: SoundWaveCatalog.headphoneProfiles[0].eqBands
+        val defaultBands = SoundWaveCatalog.eqPresets[savedPreset] ?: List(10) { 0f }
         val savedBands = settings.loadEqBands(defaultBands)
+        val savedCodec = settings.getString(SettingsStore.KEY_BACKEND_CODEC, "FLAC Stream")
+        val prefetchEnabled = settings.getBoolean(SettingsStore.KEY_PREFETCH_NEXT_TRACKS, true)
 
         return SoundWaveUiState(
             currentScreen = if (creds == null) AppScreen.SERVER_LOGIN else AppScreen.HOME,
@@ -349,19 +384,22 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             serverInfoText = if (creds != null) "Pripájam sa…" else "",
             cellularTranscodingEnabled = settings.getBoolean(SettingsStore.KEY_CELLULAR_TRANSCODING, false),
             opusBitrateTarget = settings.getString(SettingsStore.KEY_OPUS_BITRATE, "320k"),
-            backendCodec = settings.getString(SettingsStore.KEY_BACKEND_CODEC, "FLAC Stream"),
+            backendCodec = savedCodec,
+            loginOfflineCacheEnabled = prefetchEnabled,
+            loginPreferFlacEnabled = savedCodec == "FLAC Stream",
             loginTranscodeOption = settings.getString(
                 SettingsStore.KEY_LOGIN_TRANSCODE,
                 "Pôvodná kvalita (Direct Stream)"
             ),
+            tvVisualizerModeId = settings.getString(SettingsStore.KEY_TV_VISUALIZER_MODE, "TESLA_VU"),
+            prefetchNextTracksEnabled = prefetchEnabled,
             eqMasterEnabled = settings.getBoolean(SettingsStore.KEY_EQ_MASTER, true),
             activePresetName = savedPreset,
             eqBands = savedBands,
             preampDb = settings.getFloat(SettingsStore.KEY_EQ_PREAMP, 0.0f),
-            subBassBoostDb = settings.getFloat(SettingsStore.KEY_SUB_BASS, 2.0f),
+            subBassBoostDb = settings.getFloat(SettingsStore.KEY_SUB_BASS, 0.0f),
             crossfeedEnabled = settings.getBoolean(SettingsStore.KEY_SPATIAL, false),
             autoGainEnabled = settings.getBoolean(SettingsStore.KEY_AUTO_GAIN, true),
-            bluetoothVolumeStabilizerEnabled = settings.getBoolean(SettingsStore.KEY_BT_STABILIZER, false),
             replayGainEnabled = settings.getBoolean(SettingsStore.KEY_REPLAY_GAIN_ENABLED, false),
             replayGainMode = settings.getString(SettingsStore.KEY_REPLAY_GAIN_MODE, "Album Gain (Zachová dynamiku)"),
             replayGainPreampDb = settings.getFloat(SettingsStore.KEY_REPLAY_GAIN_PREAMP, 0.0f),
@@ -656,6 +694,8 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        TrackPrefetchManager.cancelAll()
+        com.example.playback.AudioMeterBus.resetLevels()
         settings.clearCredentials()
         viewModelScope.launch(Dispatchers.IO) { catalogCache.clearAll() }
         exploreLoaded = false
@@ -1072,7 +1112,9 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                     currentTrack = track,
                     queueIndex = idx,
                     historyTracks = updatedHistory,
+                    isSeeking = false,
                     playbackProgress = 0f,
+                    bufferedProgress = 0f,
                     positionMs = 0L,
                     durationMs = track.durationSec * 1000L,
                     lyrics = emptyList(),
@@ -1090,7 +1132,9 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     currentTrack = track,
                     queueIndex = idx,
+                    isSeeking = false,
                     playbackProgress = 0f,
+                    bufferedProgress = 0f,
                     positionMs = 0L,
                     durationMs = track.durationSec * 1000L,
                     lyrics = emptyList(),
@@ -1124,12 +1168,18 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                 val pos = c.currentPosition
                 val dur = if (c.duration != C.TIME_UNSET && c.duration > 0) c.duration else s.currentTrack.durationSec * 1000L
                 val progress = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-                if (onNowPlaying || kotlin.math.abs(progress - s.playbackProgress) >= 0.008f) {
+                val bufPos = c.bufferedPosition.coerceAtLeast(pos)
+                val bufProgress = if (dur > 0) (bufPos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+                if (onNowPlaying ||
+                    kotlin.math.abs(progress - s.playbackProgress) >= 0.008f ||
+                    kotlin.math.abs(bufProgress - s.bufferedProgress) >= 0.02f
+                ) {
                     _uiState.update {
                         it.copy(
                             positionMs = pos,
                             durationMs = dur,
                             playbackProgress = progress,
+                            bufferedProgress = bufProgress,
                             activeLyricIndex = if (onNowPlaying) lyricIndexAt(it.lyrics, pos) else it.activeLyricIndex
                         )
                     }
@@ -1239,6 +1289,7 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         val s = _uiState.value
         val profile = currentStreamProfile()
+        TrackPrefetchManager.cancelAll()
         if (s.queue.isEmpty()) {
             showMessage("Nastavená kvalita: ${profile.label}")
             return
@@ -1248,8 +1299,7 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                 showMessage("Nastavená kvalita: ${profile.label}")
                 return@withController
             }
-            val safeQueue = s.queue.take(350)
-            val idx = c.currentMediaItemIndex.coerceIn(0, safeQueue.lastIndex)
+            val (safeQueue, idx) = sliceQueueWindow(s.queue, c.currentMediaItemIndex, 120)
             val pos = c.currentPosition.coerceAtLeast(0L)
             val wasPlaying = c.isPlaying
             val items = safeQueue.map { mediaItemFor(a, it, profile) }
@@ -1294,7 +1344,7 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             .build()
 
         val isDownloaded = t.id in _uiState.value.downloadedTrackIds
-        val localPath = if (isDownloaded && profile.format == "raw") offlineManager.getLocalFileUri(t.id) else null
+        val localPath = if (isDownloaded) offlineManager.getLocalFileUri(t.id) else null
         val uri = if (localPath != null) {
             Uri.fromFile(File(localPath))
         } else if (a != null) {
@@ -1303,11 +1353,14 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             Uri.EMPTY
         }
 
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setMediaId(t.id)
             .setUri(uri)
             .setMediaMetadata(metadata)
-            .build()
+        if (localPath == null && uri != Uri.EMPTY) {
+            builder.setCustomCacheKey(MediaCacheManager.buildTrackCacheKey(t.id, profile.format, profile.maxBitRate))
+        }
+        return builder.build()
     }
 
     private fun trackFromMediaItem(item: MediaItem): TrackItem {
@@ -1343,24 +1396,26 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (list.isEmpty() || startIndex !in list.indices) return
-        // Cap queue sent over Binder IPC to 100 tracks to keep Android TV IPC & memory instant
-        val window = list.drop(startIndex).take(100)
+        // Slice centered around startIndex (up to 100 tracks) so Previous works immediately AND IPC stays fast
+        val (window, localIdx) = sliceQueueWindow(list, startIndex, 100)
         val profile = currentStreamProfile()
         val items = window.map { mediaItemFor(a, it, profile) }
         scrobbled = false
         relatedLoadedFor = ""
-        val track = window[0]
+        val track = window[localIdx]
         _uiState.update {
             val updatedHistory = (listOf(track) + it.historyTracks.filterNot { h -> h.id == track.id }).take(30)
             it.copy(
                 queue = window,
-                queueIndex = 0,
+                queueIndex = localIdx,
                 currentTrack = track,
                 historyTracks = updatedHistory,
                 playingFrom = from,
                 isPlaying = true,
+                isSeeking = false,
                 isMiniPlayerDismissed = false,
                 playbackProgress = 0f,
+                bufferedProgress = 0f,
                 positionMs = 0L,
                 durationMs = track.durationSec * 1000L,
                 lyrics = emptyList(),
@@ -1370,11 +1425,11 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             settings.addTrackToHistory(track)
-            settings.savePlaybackState(track, 0L, window, 0)
+            settings.savePlaybackState(track, 0L, window, localIdx)
         }
         withController { c ->
             if (shuffle != null) c.shuffleModeEnabled = shuffle
-            c.setMediaItems(items, 0, 0L)
+            c.setMediaItems(items, localIdx, 0L)
             c.prepare()
             c.play()
         }
@@ -1700,47 +1755,36 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         showMessage(if (enabled) "Priestorový 3D zvuk (Virtualizer) zapnutý." else "Priestorový 3D zvuk vypnutý.")
     }
 
+    fun setTvVisualizerMode(modeId: String) {
+        settings.putString(SettingsStore.KEY_TV_VISUALIZER_MODE, modeId)
+        _uiState.update { it.copy(tvVisualizerModeId = modeId) }
+    }
+
     fun toggleAutoGain(enabled: Boolean) {
         settings.putBoolean(SettingsStore.KEY_AUTO_GAIN, enabled)
         _uiState.update { it.copy(autoGainEnabled = enabled) }
         AudioEffectsManager.setAutoGainEnabled(enabled)
-        showMessage(if (enabled) "Ochrana proti chrčaniu (Auto-Gain) zapnutá." else "Ochrana proti chrčaniu vypnutá.")
-    }
-
-    fun toggleBluetoothVolumeStabilizer(enabled: Boolean) {
-        settings.putBoolean(SettingsStore.KEY_BT_STABILIZER, enabled)
-        _uiState.update { it.copy(bluetoothVolumeStabilizerEnabled = enabled) }
-        AudioEffectsManager.setBluetoothVolumeStabilizerEnabled(enabled)
-        showMessage(
-            if (enabled) {
-                "Núdzový BT bypass zapnutý – EQ je obídený a hlasitosť zamknutá na 100 %."
-            } else {
-                "Núdzový BT bypass vypnutý – ekvalizér a basy sú aktívne aj cez Bluetooth."
-            }
-        )
+        showMessage(if (enabled) "Ochrana proti chrčaniu (Limiter + Auto-Gain) zapnutá." else "Ochrana proti chrčaniu vypnutá.")
     }
 
     // AutoEQ Modal
     fun setAutoEqSearchQuery(query: String) {
         val q = query.trim()
+        val selectedCurve = _uiState.value.autoEqTargetCurve
         val matched = if (q.length >= 2) {
             SoundWaveCatalog.headphoneProfiles.firstOrNull {
-                it.name.contains(q, ignoreCase = true) ||
+                val queryHit = it.name.contains(q, ignoreCase = true) ||
                     it.targetInfo.contains(q, ignoreCase = true) ||
                     it.id.contains(q, ignoreCase = true)
+                val curveHit = selectedCurve == "Všetky" || it.targetInfo.contains(selectedCurve, ignoreCase = true)
+                queryHit && curveHit
             }
         } else null
         _uiState.update { st ->
             if (matched != null) {
-                val targetCurve = if (matched.targetInfo.contains("In-Ear", ignoreCase = true)) {
-                    "Harman In-Ear 2019"
-                } else {
-                    "Harman Target 2019v2"
-                }
                 st.copy(
                     autoEqSearchQuery = query,
-                    selectedHeadphone = matched,
-                    autoEqTargetCurve = targetCurve
+                    selectedHeadphone = matched
                 )
             } else {
                 st.copy(autoEqSearchQuery = query)
@@ -1752,33 +1796,50 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update { it.copy(autoEqTargetCurve = target) }
     }
 
-    fun selectHeadphoneProfile(profile: HeadphoneProfile) {
-        val targetCurve = if (profile.targetInfo.contains("In-Ear", ignoreCase = true)) {
-            "Harman In-Ear 2019"
-        } else {
-            "Harman Target 2019v2"
-        }
-        val preampVal = profile.preampDb.replace("dB", "").trim().toFloatOrNull() ?: -5.5f
-        val state = _uiState.value
-        val scale = (state.calibrationDryWetPct / 100f).coerceIn(0f, 1f)
-        val calibratedBands = profile.eqBands.map { db ->
-            val v = db * scale
+    private fun computeCalibratedAutoEqBands(
+        profile: HeadphoneProfile,
+        dryWetPct: Float,
+        subBassComp: Boolean
+    ): List<Float> {
+        val scale = (dryWetPct / 100f).coerceIn(0f, 1f)
+        return profile.eqBands.mapIndexed { idx, db ->
+            val subExtra = if (subBassComp) {
+                when (idx) {
+                    0 -> 2.5f
+                    1 -> 1.5f
+                    2 -> 0.5f
+                    else -> 0f
+                }
+            } else 0f
+            val v = (db + subExtra) * scale
             (Math.round(v * 2f) / 2f).coerceIn(-12f, 12f)
         }
+    }
+
+    fun selectHeadphoneProfile(profile: HeadphoneProfile) {
+        val preampVal = profile.preampDb.replace("dB", "").trim().toFloatOrNull() ?: -5.5f
+        val state = _uiState.value
+        val calibratedBands = computeCalibratedAutoEqBands(
+            profile = profile,
+            dryWetPct = state.calibrationDryWetPct,
+            subBassComp = state.subBassCompensationEnabled
+        )
         val finalPreamp = if (state.autoPreampEnabled) preampVal else state.preampDb
         val presetTitle = "AutoEQ: ${profile.name}"
+        settings.putBoolean(SettingsStore.KEY_EQ_MASTER, true)
         settings.saveEqBands(calibratedBands)
         settings.putFloat(SettingsStore.KEY_EQ_PREAMP, finalPreamp)
         settings.putString(SettingsStore.KEY_EQ_PRESET, presetTitle)
         _uiState.update {
             it.copy(
+                eqMasterEnabled = true,
                 selectedHeadphone = profile,
-                autoEqTargetCurve = targetCurve,
                 eqBands = calibratedBands,
                 preampDb = finalPreamp,
                 activePresetName = presetTitle
             )
         }
+        AudioEffectsManager.setMasterEnabled(true)
         AudioEffectsManager.setBands(calibratedBands, finalPreamp)
     }
 
@@ -1798,24 +1859,27 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         val state = _uiState.value
         val profile = state.selectedHeadphone
         val preampVal = profile.preampDb.replace("dB", "").trim().toFloatOrNull() ?: -5.5f
-        val scale = (state.calibrationDryWetPct / 100f).coerceIn(0f, 1f)
-        val calibratedBands = profile.eqBands.map { db ->
-            val v = db * scale
-            (Math.round(v * 2f) / 2f).coerceIn(-12f, 12f)
-        }
+        val calibratedBands = computeCalibratedAutoEqBands(
+            profile = profile,
+            dryWetPct = state.calibrationDryWetPct,
+            subBassComp = state.subBassCompensationEnabled
+        )
         val finalPreamp = if (state.autoPreampEnabled) preampVal else state.preampDb
         val presetTitle = "AutoEQ: ${profile.name}"
+        settings.putBoolean(SettingsStore.KEY_EQ_MASTER, true)
         settings.saveEqBands(calibratedBands)
         settings.putFloat(SettingsStore.KEY_EQ_PREAMP, finalPreamp)
         settings.putString(SettingsStore.KEY_EQ_PRESET, presetTitle)
         _uiState.update {
             it.copy(
+                eqMasterEnabled = true,
                 eqBands = calibratedBands,
                 preampDb = finalPreamp,
                 activePresetName = presetTitle,
                 showAutoEqModal = false
             )
         }
+        AudioEffectsManager.setMasterEnabled(true)
         AudioEffectsManager.setBands(calibratedBands, finalPreamp)
         showMessage("Kalibračný profil „${profile.name}“ (${profile.preampDb}) bol aplikovaný do zvuku.")
     }
@@ -1998,6 +2062,49 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         reloadActiveStreamForQualityChange()
     }
 
+    fun togglePrefetchNextTracks() {
+        val next = !_uiState.value.prefetchNextTracksEnabled
+        settings.putBoolean(SettingsStore.KEY_PREFETCH_NEXT_TRACKS, next)
+        TrackPrefetchManager.enabled = next
+        if (!next) {
+            TrackPrefetchManager.cancelAll()
+        }
+        _uiState.update { it.copy(prefetchNextTracksEnabled = next, loginOfflineCacheEnabled = next) }
+        showMessage(
+            if (next) {
+                "Prednačítanie nasledujúcich skladieb do pamäte zapnuté."
+            } else {
+                "Prednačítanie nasledujúcich skladieb vypnuté."
+            }
+        )
+    }
+
+    /** Atomically switches quality preset (codec + bitrate) with a single player reload. */
+    fun selectQualityPreset(codec: String, bitrate: String) {
+        settings.putString(SettingsStore.KEY_BACKEND_CODEC, codec)
+        settings.putString(SettingsStore.KEY_OPUS_BITRATE, bitrate)
+        if (codec == "FLAC Stream") {
+            settings.putString(SettingsStore.KEY_LOGIN_TRANSCODE, "Pôvodná kvalita (Direct Stream)")
+            _uiState.update {
+                it.copy(
+                    backendCodec = codec,
+                    opusBitrateTarget = bitrate,
+                    loginPreferFlacEnabled = true,
+                    loginTranscodeOption = "Pôvodná kvalita (Direct Stream)"
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    backendCodec = codec,
+                    opusBitrateTarget = bitrate,
+                    loginPreferFlacEnabled = false
+                )
+            }
+        }
+        reloadActiveStreamForQualityChange()
+    }
+
     fun setBackendCodec(codec: String) {
         settings.putString(SettingsStore.KEY_BACKEND_CODEC, codec)
         // Reset loginTranscodeOption override if user picks a codec directly
@@ -2006,11 +2113,12 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update {
                 it.copy(
                     backendCodec = codec,
+                    loginPreferFlacEnabled = true,
                     loginTranscodeOption = "Pôvodná kvalita (Direct Stream)"
                 )
             }
         } else {
-            _uiState.update { it.copy(backendCodec = codec) }
+            _uiState.update { it.copy(backendCodec = codec, loginPreferFlacEnabled = false) }
         }
         reloadActiveStreamForQualityChange()
     }
@@ -2167,11 +2275,27 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleLoginOfflineCache() {
-        _uiState.update { it.copy(loginOfflineCacheEnabled = !it.loginOfflineCacheEnabled) }
+        val next = !_uiState.value.loginOfflineCacheEnabled
+        settings.putBoolean(SettingsStore.KEY_PREFETCH_NEXT_TRACKS, next)
+        TrackPrefetchManager.enabled = next
+        if (!next) TrackPrefetchManager.cancelAll()
+        _uiState.update { it.copy(loginOfflineCacheEnabled = next, prefetchNextTracksEnabled = next) }
     }
 
     fun toggleLoginPreferFlac() {
-        _uiState.update { it.copy(loginPreferFlacEnabled = !it.loginPreferFlacEnabled) }
+        val next = !_uiState.value.loginPreferFlacEnabled
+        val nextCodec = if (next) "FLAC Stream" else "MP3 (LAME)"
+        settings.putString(SettingsStore.KEY_BACKEND_CODEC, nextCodec)
+        _uiState.update {
+            it.copy(
+                loginPreferFlacEnabled = next,
+                backendCodec = nextCodec,
+                loginTranscodeOption = if (next) "Pôvodná kvalita (Direct Stream)" else it.loginTranscodeOption
+            )
+        }
+        if (api != null && _uiState.value.queue.isNotEmpty()) {
+            reloadActiveStreamForQualityChange()
+        }
     }
 
     fun cycleLoginTranscodeOption() {

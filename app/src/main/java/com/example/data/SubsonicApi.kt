@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.playback.MediaCacheManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -7,20 +8,21 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.ConnectException
-import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.SocketTimeoutException
-import java.net.URL
 import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 import androidx.compose.runtime.Immutable
@@ -117,17 +119,23 @@ class SubsonicApi(
     // HTTP
     // ---------------------------------------------------------------------------------------------
 
+    private val httpClient: OkHttpClient by lazy {
+        MediaCacheManager.getOkHttpClient().newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .build()
+    }
+
     private fun httpGet(url: String): String {
-        var conn: HttpURLConnection? = null
         try {
-            conn = URL(url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 25_000
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Accept", "application/json")
-            val code = conn.responseCode
-            if (code !in 200..299) throw SubsonicException(httpMessage(code), code)
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .build()
+            httpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) throw SubsonicException(httpMessage(resp.code), resp.code)
+                return resp.body?.string().orEmpty()
+            }
         } catch (e: SubsonicException) {
             throw e
         } catch (e: UnknownHostException) {
@@ -144,8 +152,6 @@ class SubsonicApi(
             throw SubsonicException("Nepodarilo sa pripojiť k serveru: ${e.message ?: "neznáma chyba"}")
         } catch (e: IllegalArgumentException) {
             throw SubsonicException("Neplatná adresa servera.")
-        } finally {
-            conn?.disconnect()
         }
     }
 
@@ -480,33 +486,32 @@ class SubsonicApi(
      * button to check that (transcoded) streaming really works and how fast the server is.
      */
     suspend fun probeStream(url: String, maxBytes: Int = 262_144): StreamProbe = withContext(Dispatchers.IO) {
-        var conn: HttpURLConnection? = null
         try {
             val start = System.nanoTime()
-            conn = URL(url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 25_000
-            val code = conn.responseCode
-            if (code !in 200..299) throw SubsonicException(httpMessage(code), code)
-            val type = conn.contentType.orEmpty()
-            val input = conn.inputStream
-            val buf = ByteArray(16_384)
-            var total = 0
-            var firstByteMs = -1L
-            while (total < maxBytes) {
-                val n = input.read(buf)
-                if (n < 0) break
-                if (firstByteMs < 0) firstByteMs = (System.nanoTime() - start) / 1_000_000
-                total += n
+            val req = Request.Builder().url(url).build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw SubsonicException(httpMessage(resp.code), resp.code)
+                val body = resp.body ?: return@use StreamProbe(0L, 0L, 0, "")
+                val type = body.contentType()?.toString() ?: resp.header("Content-Type").orEmpty()
+                val input = body.byteStream()
+                val buf = ByteArray(16_384)
+                var total = 0
+                var firstByteMs = -1L
+                while (total < maxBytes) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (firstByteMs < 0) firstByteMs = (System.nanoTime() - start) / 1_000_000
+                    total += n
+                }
+                val totalMs = (System.nanoTime() - start) / 1_000_000
+                StreamProbe(firstByteMs.coerceAtLeast(0), totalMs, total, type)
             }
-            val totalMs = (System.nanoTime() - start) / 1_000_000
-            StreamProbe(firstByteMs.coerceAtLeast(0), totalMs, total, type)
         } catch (e: SubsonicException) {
             throw e
         } catch (e: IOException) {
             throw SubsonicException("Test streamu zlyhal: ${e.message ?: "chyba siete"}")
-        } finally {
-            conn?.disconnect()
+        } catch (e: IllegalArgumentException) {
+            throw SubsonicException("Test streamu zlyhal: Neplatná adresa.")
         }
     }
 

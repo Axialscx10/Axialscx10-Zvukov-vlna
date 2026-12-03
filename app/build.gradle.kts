@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.soundwave.nctrn"
     minSdk = 24
     targetSdk = 36
-    versionCode = 33
-    versionName = "33.0"
+    versionCode = 34
+    versionName = "34.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -127,13 +127,13 @@ tasks.register<Copy>("exportDebugApk") {
   dependsOn("assembleDebug")
   from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
   into("${rootDir}/store-assets")
-  rename { "SoundWave-v33.0.apk" }
+  val apkName = "SoundWave-v${android.defaultConfig.versionName}.apk"
+  rename { apkName }
   doFirst {
-    val existing = file("${rootDir}/store-assets").listFiles()?.map { "${it.name} (${it.length()})" }
-    println("BEFORE COPY store-assets: $existing")
+    file("${rootDir}/store-assets").listFiles()?.filter { it.extension == "apk" }?.forEach { it.delete() }
   }
   doLast {
-    val dst = file("${rootDir}/store-assets/SoundWave-v33.0.apk")
+    val dst = file("${rootDir}/store-assets/$apkName")
     println("AFTER COPY DST exists=${dst.exists()} size=${dst.length()} path=${dst.absolutePath}")
   }
 }

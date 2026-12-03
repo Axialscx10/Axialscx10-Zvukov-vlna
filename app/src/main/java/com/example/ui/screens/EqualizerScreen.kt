@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -33,12 +34,10 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HdrStrong
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HorizontalRule
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Nightlight
 import androidx.compose.material.icons.filled.Search
@@ -51,7 +50,6 @@ import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -59,10 +57,15 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -71,17 +74,22 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.HeadphoneProfile
 import com.example.data.SoundWaveCatalog
+import com.example.playback.AudioEffectsManager
 import com.example.ui.SoundWaveUiState
 import com.example.ui.theme.OnPrimary
 import com.example.ui.theme.OnPrimaryContainer
@@ -126,8 +134,35 @@ fun EqualizerScreen(
     onToggleAutoPreamp: (Boolean) -> Unit,
     onToggleSubBassCompensation: (Boolean) -> Unit,
     onApplyAutoEqToDsp: () -> Unit,
-    onToggleBluetoothStabilizer: (Boolean) -> Unit = {}
+    onToggleMaster: (Boolean) -> Unit = {}
 ) {
+    val activeCurveBands = remember(
+        uiState.eqMasterEnabled,
+        uiState.eqBands,
+        uiState.subBassBoostDb,
+        uiState.crossfeedEnabled
+    ) {
+        if (uiState.eqMasterEnabled) {
+            AudioEffectsManager.computeEffectiveTenBands(
+                uiBands = uiState.eqBands,
+                subBassDb = uiState.subBassBoostDb,
+                spatial = uiState.crossfeedEnabled
+            ).toList()
+        } else {
+            List(10) { 0f }
+        }
+    }
+    val dspEngineLabel = remember(
+        uiState.eqMasterEnabled,
+        uiState.eqBands,
+        uiState.subBassBoostDb,
+        uiState.crossfeedEnabled,
+        uiState.preampDb,
+        uiState.autoGainEnabled,
+        uiState.replayGainEnabled
+    ) {
+        AudioEffectsManager.activeEngineLabel()
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -162,9 +197,9 @@ fun EqualizerScreen(
                             Box(
                                 modifier = Modifier
                                     .size(10.dp)
-                                    .shadow(6.dp, CircleShape, spotColor = Primary)
+                                    .shadow(6.dp, CircleShape, spotColor = if (uiState.eqMasterEnabled) Primary else OutlineVariant)
                                     .clip(CircleShape)
-                                    .background(Primary)
+                                    .background(if (uiState.eqMasterEnabled) Primary else OutlineVariant)
                             )
                             Column {
                                 Text(
@@ -174,30 +209,40 @@ fun EqualizerScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Zapína/vypína sa prepínačom celkom hore napravo",
-                                    color = OnSurfaceVariant,
+                                    text = dspEngineLabel,
+                                    color = if (uiState.eqMasterEnabled) Secondary else OnSurfaceVariant,
                                     fontSize = 12.sp
                                 )
                             }
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(SurfaceContainerHigh)
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val eqStatusLabel = when {
-                                !uiState.eqMasterEnabled -> "VYPNUTÉ"
-                                uiState.bluetoothVolumeStabilizerEnabled -> "BYPASS (BT Oprava)"
-                                else -> "AKTÍVNE"
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(SurfaceContainerHigh)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (uiState.eqMasterEnabled) "AKTÍVNE" else "VYPNUTÉ",
+                                    color = if (uiState.eqMasterEnabled) Secondary else OnSurfaceVariant,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp
+                                )
                             }
-                            Text(
-                                text = eqStatusLabel,
-                                color = if (uiState.eqMasterEnabled && !uiState.bluetoothVolumeStabilizerEnabled) Secondary else OnSurfaceVariant,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
+                            Switch(
+                                checked = uiState.eqMasterEnabled,
+                                onCheckedChange = onToggleMaster,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Primary,
+                                    uncheckedThumbColor = OnSurfaceVariant,
+                                    uncheckedTrackColor = SurfaceContainerHighest
+                                )
                             )
                         }
                     }
@@ -339,7 +384,7 @@ fun EqualizerScreen(
                             .padding(8.dp)
                     ) {
                         FrequencyResponseCurveCanvas(
-                            bands = uiState.eqBands,
+                            bands = activeCurveBands,
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -503,9 +548,16 @@ fun EqualizerScreen(
                             )
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(SurfaceContainerHigh)
+                                .clickable { onOpenAutoEqModal() }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = "Všetky",
+                                text = "AutoEQ",
                                 color = Primary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -693,16 +745,6 @@ fun EqualizerScreen(
                         }
                     }
 
-                    // Car & Bluetooth Volume Stabilizer Toggle (Emergency DSP Bypass)
-                    EnhancementToggleCard(
-                        icon = Icons.Default.GraphicEq,
-                        iconTint = Secondary,
-                        title = "Núdzový BT bypass (Stabilizácia hlasitosti v aute)",
-                        subtitle = "Zapni len ak autorádio skáče v hlasitosti: obíde hardvérový ekvalizér a zamkne hlasitosť na 100 %",
-                        checked = uiState.bluetoothVolumeStabilizerEnabled,
-                        onCheckedChange = onToggleBluetoothStabilizer
-                    )
-
                     // Spatial / Virtualizer Toggle
                     EnhancementToggleCard(
                         icon = Icons.Default.SurroundSound,
@@ -713,12 +755,12 @@ fun EqualizerScreen(
                         onCheckedChange = onToggleCrossfeed
                     )
 
-                    // Auto-Gain Toggle
+                    // Auto-Gain & Limiter Toggle
                     EnhancementToggleCard(
                         icon = Icons.Default.Shield,
                         iconTint = Primary,
-                        title = "Ochrana proti chrčaniu reproduktorov (Auto-Gain)",
-                        subtitle = "Odporúčané zapnúť: Automaticky zabráni praskaniu a skresleniu, keď silno pridáš basy",
+                        title = "Ochrana proti chrčaniu (Limiter + Auto-Gain)",
+                        subtitle = "Odporúčané zapnúť: dynamický obmedzovač špičiek zabráni skresleniu pri silných basoch",
                         checked = uiState.autoGainEnabled,
                         onCheckedChange = onToggleAutoGain
                     )
@@ -936,13 +978,41 @@ private fun VerticalEqBandFader(
             fontWeight = FontWeight.Bold
         )
 
-        // Vertical Track Container
+        // Vertical Track Container (Touch drag/tap + Android TV D-pad Up/Down support)
+        var isFocused by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .width(34.dp)
                 .height(160.dp)
                 .clip(RoundedCornerShape(50))
                 .background(SurfaceContainer)
+                .then(
+                    if (isFocused) Modifier.border(2.dp, Color(0xFFFFEA00), RoundedCornerShape(50))
+                    else Modifier
+                )
+                .onFocusChanged { isFocused = it.hasFocus }
+                .focusable()
+                .onKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown) {
+                        when (event.key) {
+                            Key.DirectionUp -> {
+                                onValueChange((valueDb + 1.0f).coerceIn(-12f, 12f))
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                onValueChange((valueDb - 1.0f).coerceIn(-12f, 12f))
+                                true
+                            }
+                            Key.Enter, Key.DirectionCenter -> {
+                                onValueChange(0f)
+                                true
+                            }
+                            else -> false
+                        }
+                    } else {
+                        false
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val ratio = ((offset.y / size.height) - 0.5f) / -0.38f
@@ -1108,11 +1178,11 @@ private fun AutoEqCalibrationModalOverlay(
     onClose: () -> Unit
 ) {
     val targetCurves = listOf(
-        "Harman Target 2019v2",
+        "Všetky",
         "Harman In-Ear 2019",
-        "Diffuse Field (DF)",
-        "Free Field",
-        "Rtings Neutral"
+        "Harman Target v2",
+        "Over-Ear",
+        "Bluetooth ANC"
     )
 
     Box(
@@ -1403,7 +1473,29 @@ private fun AutoEqCalibrationModalOverlay(
                             }
                         }
 
-                        // Mini Compensation Graph
+                        // Mini Compensation Graph (plots real AutoEQ profile curve scaled by Dry/Wet & Sub-Bass comp)
+                        val previewBands = remember(
+                            active.eqBands,
+                            uiState.calibrationDryWetPct,
+                            uiState.subBassCompensationEnabled
+                        ) {
+                            val scale = (uiState.calibrationDryWetPct / 100f).coerceIn(0f, 1f)
+                            active.eqBands.mapIndexed { idx, db ->
+                                val subComp = if (uiState.subBassCompensationEnabled) {
+                                    when (idx) {
+                                        0 -> 2.5f
+                                        1 -> 1.5f
+                                        2 -> 0.5f
+                                        else -> 0f
+                                    }
+                                } else 0f
+                                ((db + subComp) * scale).coerceIn(-12f, 12f)
+                            }
+                        }
+                        val minPreviewDb = previewBands.minOrNull() ?: 0f
+                        val maxPreviewDb = previewBands.maxOrNull() ?: 0f
+                        val rangeLabel = String.format(Locale.US, "%+.1fdB / %+.1fdB", maxPreviewDb, minPreviewDb)
+
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1417,10 +1509,12 @@ private fun AutoEqCalibrationModalOverlay(
                             ) {
                                 Text("20 Hz", color = OnSurfaceVariant.copy(alpha = 0.7f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = if (active.id == "denon_perl_pro") "Harman In-Ear 2019 Kompenzácia (Pre-amp -5.5 dB)" else "Oratory1990 Korekčná Krivka (+4.2dB / -5.1dB)",
+                                    text = "${active.name} ($rangeLabel)",
                                     color = Primary,
                                     fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text("20 kHz", color = OnSurfaceVariant.copy(alpha = 0.7f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
@@ -1433,31 +1527,47 @@ private fun AutoEqCalibrationModalOverlay(
                             ) {
                                 val w = size.width
                                 val h = size.height
+                                val centerY = h * 0.5f
                                 drawLine(
                                     color = curvePrimary.copy(alpha = 0.25f),
-                                    start = Offset(0f, h * 0.5f),
-                                    end = Offset(w, h * 0.5f),
+                                    start = Offset(0f, centerY),
+                                    end = Offset(w, centerY),
                                     strokeWidth = 1.5f,
                                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
                                 )
 
-                                val curvePath = Path().apply {
-                                    moveTo(0f, h * 0.75f)
-                                    cubicTo(w * 0.1f, h * 0.72f, w * 0.14f, h * 0.42f, w * 0.22f, h * 0.36f)
-                                    cubicTo(w * 0.32f, h * 0.28f, w * 0.4f, h * 0.52f, w * 0.5f, h * 0.55f)
-                                    cubicTo(w * 0.6f, h * 0.58f, w * 0.65f, h * 0.42f, w * 0.72f, h * 0.36f)
-                                    cubicTo(w * 0.82f, h * 0.30f, w * 0.9f, h * 0.6f, w, h * 0.64f)
+                                if (previewBands.size >= 2) {
+                                    val padX = w * 0.04f
+                                    val usableW = w - padX * 2f
+                                    val ampY = h * 0.42f
+                                    val pts = previewBands.mapIndexed { idx, db ->
+                                        val px = padX + (idx.toFloat() / (previewBands.size - 1)) * usableW
+                                        val py = centerY - (db / 12f) * ampY
+                                        Offset(px, py)
+                                    }
+                                    val curvePath = Path().apply {
+                                        moveTo(0f, pts.first().y)
+                                        lineTo(pts.first().x, pts.first().y)
+                                        for (i in 0 until pts.size - 1) {
+                                            val p0 = pts[i]
+                                            val p1 = pts[i + 1]
+                                            val mx = (p0.x + p1.x) * 0.5f
+                                            cubicTo(mx, p0.y, mx, p1.y, p1.x, p1.y)
+                                        }
+                                        lineTo(w, pts.last().y)
+                                    }
+                                    val areaPath = Path().apply {
+                                        addPath(curvePath)
+                                        lineTo(w, h)
+                                        lineTo(0f, h)
+                                        close()
+                                    }
+                                    drawPath(areaPath, color = curvePrimary.copy(alpha = 0.16f))
+                                    drawPath(curvePath, color = curvePrimary, style = Stroke(width = 4.5f, cap = StrokeCap.Round))
+                                    pts.forEach { pt ->
+                                        drawCircle(color = curvePrimary, radius = 3.5f, center = pt)
+                                    }
                                 }
-                                val areaPath = Path().apply {
-                                    addPath(curvePath)
-                                    lineTo(w, h)
-                                    lineTo(0f, h)
-                                    close()
-                                }
-                                drawPath(areaPath, color = curvePrimary.copy(alpha = 0.14f))
-                                drawPath(curvePath, color = curvePrimary, style = Stroke(width = 5f, cap = StrokeCap.Round))
-                                drawCircle(color = curvePrimary, radius = 6f, center = Offset(w * 0.22f, h * 0.36f))
-                                drawCircle(color = curvePrimary, radius = 6f, center = Offset(w * 0.72f, h * 0.36f))
                             }
                         }
 
@@ -1472,15 +1582,17 @@ private fun AutoEqCalibrationModalOverlay(
                         }
                     }
 
-                    // Other Headphone Profiles (filtered by search query)
+                    // Other Headphone Profiles (filtered by search query + target curve)
                     val query = uiState.autoEqSearchQuery.trim()
+                    val selectedCurve = uiState.autoEqTargetCurve
                     val filteredOtherProfiles = SoundWaveCatalog.headphoneProfiles.filter { profile ->
-                        profile.id != active.id && (
-                            query.isBlank() ||
-                                profile.name.contains(query, ignoreCase = true) ||
-                                profile.targetInfo.contains(query, ignoreCase = true) ||
-                                profile.id.contains(query, ignoreCase = true)
-                            )
+                        val matchesQuery = query.isBlank() ||
+                            profile.name.contains(query, ignoreCase = true) ||
+                            profile.targetInfo.contains(query, ignoreCase = true) ||
+                            profile.id.contains(query, ignoreCase = true)
+                        val matchesCurve = selectedCurve == "Všetky" ||
+                            profile.targetInfo.contains(selectedCurve, ignoreCase = true)
+                        profile.id != active.id && matchesQuery && matchesCurve
                     }
                     filteredOtherProfiles.forEach { profile ->
                         Row(
@@ -1670,51 +1782,22 @@ private fun AutoEqCalibrationModalOverlay(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Cancel Button
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(SurfaceContainerHigh)
+                            .clickable { onClose() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(SurfaceContainerHigh)
-                                .clickable { onApplyToDsp() },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FileUpload,
-                                contentDescription = null,
-                                tint = OnSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Importovať (.csv)",
-                                color = OnSurface,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(SurfaceContainerHigh)
-                                .clickable { onClose() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Zrušiť",
-                                color = OnSurfaceVariant,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
+                        Text(
+                            text = "Zavrieť bez uloženia",
+                            color = OnSurfaceVariant,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

@@ -409,11 +409,16 @@ fun SoundWaveApp(
                                         putExtra(android.content.Intent.EXTRA_TEXT, "Počúvam skladbu „${track.title}“ od ${track.artist} cez SoundWave!")
                                         type = "text/plain"
                                     }
-                                    context.startActivity(android.content.Intent.createChooser(sendIntent, "Zdieľať skladbu"))
+                                    runCatching {
+                                        context.startActivity(android.content.Intent.createChooser(sendIntent, "Zdieľať skladbu"))
+                                    }.onFailure {
+                                        Toast.makeText(context, "Na tomto zariadení nie je dostupná aplikácia na zdieľanie.", Toast.LENGTH_SHORT).show()
+                                    }
                                 },
                                 onOpenTrackMenu = { viewModel.setTrackMenuTarget(it) },
                                 onRemoveFromQueue = { viewModel.removeFromQueue(it) },
-                                onClearUpcomingQueue = { viewModel.clearUpcomingQueue() }
+                                onClearUpcomingQueue = { viewModel.clearUpcomingQueue() },
+                                onSelectTvVisualizerMode = { viewModel.setTvVisualizerMode(it) }
                             )
                         }
                         AppScreen.EQUALIZER -> {
@@ -436,7 +441,7 @@ fun SoundWaveApp(
                                 onToggleAutoPreamp = { viewModel.toggleAutoPreamp(it) },
                                 onToggleSubBassCompensation = { viewModel.toggleSubBassCompensation(it) },
                                 onApplyAutoEqToDsp = { viewModel.applyAutoEqProfileToDsp() },
-                                onToggleBluetoothStabilizer = { viewModel.toggleBluetoothVolumeStabilizer(it) }
+                                onToggleMaster = { viewModel.toggleEqMaster(it) }
                             )
                         }
                         AppScreen.UPGRADE_STREAMING -> {
@@ -461,7 +466,9 @@ fun SoundWaveApp(
                                 onLanguageChange = { viewModel.setAppLanguage(it) },
                                 onToggleSimpleMode = { viewModel.toggleSimpleMode() },
                                 onOpenEqualizer = { viewModel.navigateTo(AppScreen.EQUALIZER) },
-                                onOpenGuide = { viewModel.showOnboardingGuide() }
+                                onOpenGuide = { viewModel.showOnboardingGuide() },
+                                onSelectQualityPreset = { codec, bitrate -> viewModel.selectQualityPreset(codec, bitrate) },
+                                onTogglePrefetchNextTracks = { viewModel.togglePrefetchNextTracks() }
                             )
                         }
                         AppScreen.SERVER_LOGIN -> {
@@ -593,9 +600,13 @@ fun SoundWaveApp(
                         )
                         type = "text/plain"
                     }
-                    context.startActivity(
-                        android.content.Intent.createChooser(sendIntent, "Zdieľať skladbu")
-                    )
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent.createChooser(sendIntent, "Zdieľať skladbu")
+                        )
+                    }.onFailure {
+                        Toast.makeText(context, "Na tomto zariadení nie je dostupná aplikácia na zdieľanie.", Toast.LENGTH_SHORT).show()
+                    }
                 },
                 onOpenArtist = { viewModel.openArtistForTrack(track) },
                 onOpenAlbum = { viewModel.openAlbumForTrack(track) }

@@ -137,7 +137,9 @@ fun StreamingSettingsScreen(
     onLanguageChange: (String) -> Unit = {},
     onToggleSimpleMode: () -> Unit = {},
     onOpenEqualizer: () -> Unit = {},
-    onOpenGuide: () -> Unit = {}
+    onOpenGuide: () -> Unit = {},
+    onSelectQualityPreset: (String, String) -> Unit = { _, _ -> },
+    onTogglePrefetchNextTracks: () -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier
@@ -684,31 +686,28 @@ fun StreamingSettingsScreen(
                             "Odporúčané pre TV a Wi-Fi • Posiela presne pôvodný súbor zo servera bez kompresie",
                             isRawOriginal
                         ) to {
-                            onSelectBackendCodec("FLAC Stream")
+                            onSelectQualityPreset("FLAC Stream", currentRate)
                         },
                         Triple(
                             "Vysoká kvalita (MP3 • 320 kbps)",
                             "Čistý zvuk a plná kompatibilita • Menšia veľkosť dát ako pri FLAC",
                             !isRawOriginal && uiState.backendCodec == "MP3 (LAME)" && currentRate == "320k"
                         ) to {
-                            onSelectBackendCodec("MP3 (LAME)")
-                            onSelectOpusBitrate("320k")
+                            onSelectQualityPreset("MP3 (LAME)", "320k")
                         },
                         Triple(
                             "Štandardná kvalita (MP3 • 128 kbps)",
                             "Ideálne na mobilné dáta alebo bežné Bluetooth reproduktory",
                             !isRawOriginal && uiState.backendCodec == "MP3 (LAME)" && currentRate == "128k"
                         ) to {
-                            onSelectBackendCodec("MP3 (LAME)")
-                            onSelectOpusBitrate("128k")
+                            onSelectQualityPreset("MP3 (LAME)", "128k")
                         },
                         Triple(
                             "Nízka kvalita / Test rozdielu (MP3 • 64 kbps)",
                             "Maximálna úspora dát • Ideálne ak chceš hneď ušami počuť rozdiel oproti Originálu",
                             !isRawOriginal && currentRate == "64k"
                         ) to {
-                            onSelectBackendCodec("MP3 (LAME)")
-                            onSelectOpusBitrate("64k")
+                            onSelectQualityPreset("MP3 (LAME)", "64k")
                         }
                     )
 
@@ -1008,6 +1007,40 @@ fun StreamingSettingsScreen(
 
                 if (uiState.replayGainEnabled) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SurfaceContainerLow)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val rgModes = listOf(
+                            "Album Gain (Zachová dynamiku)" to "Album Gain",
+                            "Track Gain (Jednotná hlasitosť)" to "Track Gain"
+                        )
+                        rgModes.forEach { (modeValue, label) ->
+                            val isSelected = uiState.replayGainMode.contains(label, ignoreCase = true) ||
+                                uiState.replayGainMode == modeValue
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) Primary else Color.Transparent)
+                                    .clickable { onSelectReplayGainMode(modeValue) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSelected) OnPrimary else OnSurfaceVariant,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -1055,6 +1088,50 @@ fun StreamingSettingsScreen(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
+
+                // Proactive ahead-of-time buffering switch for car & dead-zone resilience
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SurfaceContainerHigh)
+                        .clickable { onTogglePrefetchNextTracks() }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Prednačítanie skladieb do pamäte (Do auta)",
+                            color = OnSurface,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val prefetchStatusText = when {
+                            !uiState.prefetchNextTracksEnabled -> "Vypnuté – sťahuje sa len aktuálny kúsok skladby"
+                            uiState.isPrefetching -> "Prednačítavam ďalšie skladby do pamäte… (${uiState.cachedAheadCount} hotových)"
+                            uiState.cachedAheadCount > 0 -> "Pripravené dopredu v pamäti: ${uiState.cachedAheadCount} skladby"
+                            else -> "Sťahuje aktuálnu a nasledujúce 2 skladby dopredu proti výpadkom v tuneloch"
+                        }
+                        Text(
+                            text = prefetchStatusText,
+                            color = if (uiState.prefetchNextTracksEnabled) SecondaryFixed else Outline,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = uiState.prefetchNextTracksEnabled,
+                        onCheckedChange = { onTogglePrefetchNextTracks() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = OnPrimary,
+                            checkedTrackColor = PrimaryContainer,
+                            uncheckedThumbColor = OnSurfaceVariant,
+                            uncheckedTrackColor = SurfaceContainerHighest
+                        )
+                    )
+                }
 
                 Row(
                     modifier = Modifier
@@ -1227,7 +1304,7 @@ fun StreamingSettingsScreen(
                     )
                 }
                 Text(
-                    text = "Verzia 25.0 (Build 25) • Pripravené pre Google TV a smartfóny",
+                    text = "Verzia ${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE}) • Pripravené pre Google TV a smartfóny",
                     color = OnSurfaceVariant,
                     fontSize = 12.sp
                 )

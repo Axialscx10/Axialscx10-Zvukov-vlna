@@ -1,9 +1,11 @@
 package com.example.playback
 
-import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.media3.common.C
 import kotlin.math.abs
 import kotlin.math.ln
@@ -12,25 +14,29 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Manages the Android hardware Equalizer, BassBoost, Virtualizer (3D Spatial),
- * and LoudnessEnhancer attached to ExoPlayer's audio session ID.
+ * Manages SoundWave's audio DSP pipeline attached to ExoPlayer's audio session ID.
  *
- * Design notes:
- * - Hardware EQ, BassBoost, and Spatial stay active on speakers, wired headphones, AND Bluetooth/Car
- *   outputs unless the user explicitly turns on the Emergency Bluetooth Bypass switch.
- * - Preamp / Auto-Gain headroom / ReplayGain negative gain is applied ONCE digitally via
- *   `player.volume` (0.20f..1.0f), while positive gain uses `LoudnessEnhancer`, preventing double
- *   attenuation across the EQ and player volume.
- * - All 10 UI bands (31 Hz..16 kHz) are averaged/interpolated in log-frequency space onto however
- *   many physical bands the device DSP provides (typically 5).
+ * Architecture:
+ * - On Android 9+ (API 28+), uses [DynamicsProcessing] for a true 10-band PostEQ (31 Hz..16 kHz)
+ *   plus clean input gain and a soft-knee anti-clipping Limiter (no legacy BassBoost double-stacking).
+ * - On older devices (API 24-27) or OEM HALs lacking DynamicsProcessing, seamlessly falls back to
+ *   hardware [Equalizer] (with log-frequency Voronoi band mapping) + lazy [LoudnessEnhancer].
+ * - Bypasses audio effects cleanly (releasing AudioEffect objects) whenever EQ is disabled or flat
+ *   with no positive boost needed, keeping untouched FLAC bit-transparent.
+ * - Preamp / Auto-Gain headroom / ReplayGain negative gain is applied ONCE cleanly via
+ *   `player.volume` (0.20f..1.0f), while positive gain is applied in the DSP stage.
  */
 object AudioEffectsManager {
     private val UI_TARGET_FREQS_HZ = floatArrayOf(
         31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f
     )
+    private val POST_EQ_CUTOFF_HZ = floatArrayOf(
+        44f, 88f, 177f, 354f, 707f, 1414f, 2828f, 5657f, 11314f, 20000f
+    )
 
+    private var dynamicsProcessingHandle: Any? = null
+    private var dynamicsUnsupportedForSession: Boolean = false
     private var equalizer: Equalizer? = null
-    private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
@@ -38,7 +44,7 @@ object AudioEffectsManager {
     private var masterEnabled: Boolean = true
     private var bandLevels: List<Float> = List(10) { 0f }
     private var preampDb: Float = 0f
-    private var subBassBoostDb: Float = 2.0f
+    private var subBassBoostDb: Float = 0.0f
     private var spatialEnabled: Boolean = false
     private var autoGainEnabled: Boolean = true
 
@@ -48,9 +54,6 @@ object AudioEffectsManager {
     private var activeTrackRgDb: Float? = null
     private var activeAlbumRgDb: Float? = null
 
-    // Emergency Car/BT DSP bypass is OFF by default so EQ & Bass work over Bluetooth normally.
-    private var bluetoothVolumeStabilizerEnabled: Boolean = false
-
     private var playerVolumeListener: ((Float) -> Unit)? = null
 
     @Synchronized
@@ -59,35 +62,29 @@ object AudioEffectsManager {
         listener?.invoke(computePlayerVolume())
     }
 
-    @Synchronized
-    fun isBluetoothVolumeStabilizerEnabled(): Boolean = bluetoothVolumeStabilizerEnabled
-
     /**
-     * Returns true ONLY when the user explicitly enabled the emergency hardware-DSP bypass
-     * (and when stabilizing volume, also avoids audio focus ducking).
+     * Returns true only when active DSP processing (EQ shaping, positive preamp/ReplayGain boost,
+     * sub-bass shelf, spatial virtualizer, or limiter) is needed. Flat 0 dB / disabled EQ stays
+     * bypassed so audio plays cleanly through the direct mixer path.
      */
     @Synchronized
-    fun shouldBypassHardwareDsp(): Boolean = bluetoothVolumeStabilizerEnabled
-
-    @Synchronized
-    fun setBluetoothVolumeStabilizerEnabled(enabled: Boolean) {
-        if (bluetoothVolumeStabilizerEnabled == enabled) return
-        bluetoothVolumeStabilizerEnabled = enabled
-        syncDspAttachment()
-        notifyPlayerVolume()
+    internal fun needsDspAttachment(): Boolean {
+        if (!masterEnabled) {
+            return replayGainEnabled && effectiveReplayGainDb() > 0.2f
+        }
+        val effBands = computeEffectiveTenBands(bandLevels, subBassBoostDb, spatialEnabled)
+        if (effBands.any { abs(it) > 0.05f }) return true
+        if (subBassBoostDb > 0.05f) return true
+        if (spatialEnabled) return true
+        if (effectivePreampOffsetDb() > 0.2f) return true
+        return false
     }
 
     @Synchronized
-    private fun syncDspAttachment() {
-        if (shouldBypassHardwareDsp() || !masterEnabled) {
-            releaseEffects()
-        } else if (currentAudioSessionId != C.AUDIO_SESSION_ID_UNSET && currentAudioSessionId != 0) {
-            ensureAllEffects(currentAudioSessionId)
-            applyEqualizerSettings()
-            applyBassBoostSettings()
-            applyVirtualizerSettings()
-            applyLoudnessSettings()
-        }
+    fun activeEngineLabel(): String = when {
+        dynamicsProcessingHandle != null -> "10-pásmový DynamicsProcessing DSP"
+        equalizer != null || loudnessEnhancer != null || virtualizer != null -> "Hardvérový EQ (Fallback)"
+        else -> "Priamy čistý výstup (Bypass)"
     }
 
     /**
@@ -96,7 +93,6 @@ object AudioEffectsManager {
      */
     @Synchronized
     fun computePlayerVolume(): Float {
-        if (shouldBypassHardwareDsp()) return 1.0f
         if (!masterEnabled && !replayGainEnabled) return 1.0f
         val offsetDb = if (masterEnabled) {
             effectivePreampOffsetDb()
@@ -117,78 +113,126 @@ object AudioEffectsManager {
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
         val sessionChanged = currentAudioSessionId != audioSessionId
         currentAudioSessionId = audioSessionId
-
-        if (shouldBypassHardwareDsp() || !masterEnabled) {
-            releaseEffects()
-            notifyPlayerVolume()
-            return
-        }
-
         if (sessionChanged) {
+            dynamicsUnsupportedForSession = false
             releaseEffects()
         }
-        ensureAllEffects(audioSessionId)
-        applyEqualizerSettings()
-        applyBassBoostSettings()
-        applyVirtualizerSettings()
-        applyLoudnessSettings()
+        syncDspAttachment()
         notifyPlayerVolume()
     }
 
     @Synchronized
     fun onPlaybackResumed() {
-        if (shouldBypassHardwareDsp() || !masterEnabled) {
-            releaseEffects()
-            notifyPlayerVolume()
-            return
-        }
-        if (equalizer == null && currentAudioSessionId != C.AUDIO_SESSION_ID_UNSET && currentAudioSessionId != 0) {
-            ensureAllEffects(currentAudioSessionId)
-        }
-        applyEqualizerSettings()
-        applyBassBoostSettings()
-        applyVirtualizerSettings()
-        applyLoudnessSettings()
+        syncDspAttachment()
         notifyPlayerVolume()
     }
 
-    private fun ensureAllEffects(audioSessionId: Int) {
-        if (shouldBypassHardwareDsp() || !masterEnabled) return
-        if (equalizer == null) {
-            try {
-                equalizer = Equalizer(0, audioSessionId).apply {
-                    enabled = masterEnabled
+    @Synchronized
+    private fun syncDspAttachment() {
+        if (currentAudioSessionId == C.AUDIO_SESSION_ID_UNSET || currentAudioSessionId == 0) return
+        if (!needsDspAttachment()) {
+            releaseEffects()
+            return
+        }
+        ensureEngineAttached(currentAudioSessionId)
+        applyActiveSettings()
+    }
+
+    private fun ensureEngineAttached(audioSessionId: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !dynamicsUnsupportedForSession) {
+            if (dynamicsProcessingHandle == null) {
+                val created = DynamicsProcessingBridge.tryCreate(audioSessionId)
+                if (created != null) {
+                    // Clean up fallback EQ/Loudness before activating primary DynamicsProcessing
+                    releaseFallbackEqAndLoudness()
+                    dynamicsProcessingHandle = created
+                } else {
+                    dynamicsUnsupportedForSession = true
                 }
-            } catch (_: Throwable) {
-                equalizer = null
             }
         }
-        if (bassBoost == null) {
-            try {
-                bassBoost = BassBoost(0, audioSessionId).apply {
-                    enabled = masterEnabled && (subBassBoostDb > 0.1f)
+
+        // Legacy fallback when API < 28 or OEM HAL rejects DynamicsProcessing
+        if (dynamicsProcessingHandle == null) {
+            if (equalizer == null && masterEnabled) {
+                try {
+                    equalizer = Equalizer(0, audioSessionId).apply { enabled = true }
+                } catch (_: Throwable) {
+                    equalizer = null
                 }
-            } catch (_: Throwable) {
-                bassBoost = null
+            } else if (!masterEnabled) {
+                releaseEqualizerOnly()
             }
+            ensureFallbackLoudnessIfNeeded(audioSessionId)
         }
-        if (virtualizer == null) {
-            try {
-                @Suppress("DEPRECATION")
-                virtualizer = Virtualizer(0, audioSessionId).apply {
-                    enabled = masterEnabled && spatialEnabled
+
+        // Lazy Virtualizer only when explicitly turned on
+        if (masterEnabled && spatialEnabled) {
+            if (virtualizer == null) {
+                try {
+                    @Suppress("DEPRECATION")
+                    virtualizer = Virtualizer(0, audioSessionId).apply { enabled = true }
+                } catch (_: Throwable) {
+                    virtualizer = null
                 }
-            } catch (_: Throwable) {
-                virtualizer = null
+            }
+        } else {
+            releaseVirtualizerOnly()
+        }
+    }
+
+    private fun ensureFallbackLoudnessIfNeeded(audioSessionId: Int) {
+        val positiveGainDb = if (masterEnabled) effectivePreampOffsetDb() else effectiveReplayGainDb()
+        if (positiveGainDb > 0.2f) {
+            if (loudnessEnhancer == null) {
+                try {
+                    loudnessEnhancer = LoudnessEnhancer(audioSessionId)
+                } catch (_: Throwable) {
+                    loudnessEnhancer = null
+                }
+            }
+        } else {
+            releaseLoudnessOnly()
+        }
+    }
+
+    private fun applyActiveSettings() {
+        val effBands = if (masterEnabled) {
+            computeEffectiveTenBands(bandLevels, subBassBoostDb, spatialEnabled)
+        } else {
+            FloatArray(10) { 0f }
+        }
+        val positivePreampDb = (if (masterEnabled) effectivePreampOffsetDb() else effectiveReplayGainDb())
+            .coerceAtLeast(0f)
+            .coerceAtMost(9f)
+        val useLimiter = masterEnabled && autoGainEnabled && (effBands.any { it > 0.2f } || positivePreampDb > 0.2f)
+
+        val dp = dynamicsProcessingHandle
+        if (dp != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val ok = DynamicsProcessingBridge.apply(
+                handle = dp,
+                bands10 = effBands,
+                eqActive = masterEnabled && effBands.any { abs(it) > 0.05f },
+                inputGainDb = positivePreampDb,
+                limiterEnabled = useLimiter
+            )
+            if (!ok) {
+                DynamicsProcessingBridge.release(dp)
+                dynamicsProcessingHandle = null
+                dynamicsUnsupportedForSession = true
+                if (currentAudioSessionId != C.AUDIO_SESSION_ID_UNSET && currentAudioSessionId != 0) {
+                    ensureEngineAttached(currentAudioSessionId)
+                }
             }
         }
-        if (loudnessEnhancer == null) {
-            try {
-                loudnessEnhancer = LoudnessEnhancer(audioSessionId)
-            } catch (_: Throwable) {
-                loudnessEnhancer = null
-            }
+
+        if (dynamicsProcessingHandle == null) {
+            applyFallbackEqualizerSettings(effBands)
+            ensureFallbackLoudnessIfNeeded(currentAudioSessionId)
+            applyFallbackLoudnessSettings(positivePreampDb)
         }
+
+        applyVirtualizerSettings()
     }
 
     @Synchronized
@@ -202,38 +246,27 @@ object AudioEffectsManager {
     fun setBands(bands: List<Float>, preamp: Float) {
         bandLevels = bands
         preampDb = preamp
-        if (!shouldBypassHardwareDsp() && masterEnabled) {
-            applyEqualizerSettings()
-            applyLoudnessSettings()
-        }
+        syncDspAttachment()
         notifyPlayerVolume()
     }
 
     @Synchronized
     fun setSubBassBoost(db: Float) {
-        subBassBoostDb = db
-        if (!shouldBypassHardwareDsp() && masterEnabled) {
-            applyBassBoostSettings()
-            applyEqualizerSettings()
-        }
+        subBassBoostDb = db.coerceIn(0f, 10f)
+        syncDspAttachment()
+        notifyPlayerVolume()
     }
 
     @Synchronized
     fun setSpatialEnabled(enabled: Boolean) {
         spatialEnabled = enabled
-        if (!shouldBypassHardwareDsp() && masterEnabled) {
-            applyVirtualizerSettings()
-            applyEqualizerSettings()
-        }
+        syncDspAttachment()
     }
 
     @Synchronized
     fun setAutoGainEnabled(enabled: Boolean) {
         autoGainEnabled = enabled
-        if (!shouldBypassHardwareDsp() && masterEnabled) {
-            applyEqualizerSettings()
-            applyLoudnessSettings()
-        }
+        syncDspAttachment()
         notifyPlayerVolume()
     }
 
@@ -242,9 +275,7 @@ object AudioEffectsManager {
         replayGainEnabled = enabled
         replayGainPreampDb = rgPreampDb
         replayGainMode = mode
-        if (!shouldBypassHardwareDsp() && masterEnabled) {
-            applyLoudnessSettings()
-        }
+        syncDspAttachment()
         notifyPlayerVolume()
     }
 
@@ -253,9 +284,7 @@ object AudioEffectsManager {
         activeTrackRgDb = trackDb
         activeAlbumRgDb = albumDb
         if (replayGainEnabled) {
-            if (!shouldBypassHardwareDsp() && masterEnabled) {
-                applyLoudnessSettings()
-            }
+            syncDspAttachment()
             notifyPlayerVolume()
         }
     }
@@ -273,7 +302,8 @@ object AudioEffectsManager {
     }
 
     internal fun effectivePreampOffsetDb(): Float {
-        val maxBoost = (bandLevels.maxOrNull() ?: 0f).coerceAtLeast(0f)
+        val effBands = computeEffectiveTenBands(bandLevels, subBassBoostDb, spatialEnabled)
+        val maxBoost = (effBands.maxOrNull() ?: 0f).coerceAtLeast(0f)
         val autoGainReduction = if (autoGainEnabled && maxBoost > 3.5f) {
             -((maxBoost - 3.5f) * 0.55f)
         } else {
@@ -283,8 +313,35 @@ object AudioEffectsManager {
     }
 
     /**
+     * Combines the 10 user EQ sliders with a clean musical Sub-Bass low-shelf (without stacking
+     * Android's muddy legacy BassBoost effect) and subtle high-end air lift when Spatial is active.
+     */
+    internal fun computeEffectiveTenBands(
+        uiBands: List<Float>,
+        subBassDb: Float,
+        spatial: Boolean
+    ): FloatArray {
+        val cleanSub = subBassDb.coerceIn(0f, 10f)
+        return FloatArray(UI_TARGET_FREQS_HZ.size) { idx ->
+            val subShelf = if (cleanSub > 0.05f) {
+                when (idx) {
+                    0 -> cleanSub * 0.85f
+                    1 -> cleanSub * 0.55f
+                    2 -> cleanSub * 0.20f
+                    else -> 0f
+                }
+            } else {
+                0f
+            }
+            val spatialAir = if (spatial && idx >= 8) 0.8f else 0f
+            (uiBands.getOrElse(idx) { 0f } + subShelf + spatialAir).coerceIn(-12f, 12f)
+        }
+    }
+
+    /**
      * Maps the 10 UI bands (31..16000 Hz) onto [hwCenterFreqsHz] using log-frequency Voronoi
-     * buckets (or linear log2 interpolation if hardware has more bands) so every UI slider affects output.
+     * buckets (or linear log2 interpolation if hardware has more bands) so every UI slider affects
+     * legacy fallback hardware EQs without double bass boost.
      */
     internal fun mapUiBandsToHwBands(
         uiBands: List<Float>,
@@ -296,13 +353,7 @@ object AudioEffectsManager {
         val result = FloatArray(numHw)
         if (numHw == 0) return result
 
-        val effectiveUi = FloatArray(UI_TARGET_FREQS_HZ.size) { idx ->
-            val subExtra = if (idx <= 1 && subBassDb > 0.1f) {
-                subBassDb * (if (idx == 0) 0.35f else 0.18f)
-            } else 0f
-            val spatialExtra = if (spatial && idx >= 8) 0.8f else 0f
-            uiBands.getOrElse(idx) { 0f } + subExtra + spatialExtra
-        }
+        val effectiveUi = computeEffectiveTenBands(uiBands, subBassDb, spatial)
 
         if (numHw == 1) {
             result[0] = effectiveUi.average().toFloat()
@@ -326,7 +377,6 @@ object AudioEffectsManager {
             result[i] = if (count > 0) {
                 sum / count
             } else {
-                // Linear interpolation in log2-frequency space
                 interpolateLog2(hwCenterFreqsHz[i], effectiveUi)
             }
         }
@@ -351,8 +401,7 @@ object AudioEffectsManager {
         return uiValues.last()
     }
 
-    private fun applyEqualizerSettings() {
-        if (shouldBypassHardwareDsp()) return
+    private fun applyFallbackEqualizerSettings(effBands10: FloatArray) {
         val eq = equalizer ?: return
         try {
             eq.enabled = masterEnabled
@@ -365,8 +414,12 @@ object AudioEffectsManager {
             val hwFreqs = FloatArray(numBands) { i ->
                 (eq.getCenterFreq(i.toShort()) / 1000f).coerceAtLeast(20f)
             }
-            val mappedDb = mapUiBandsToHwBands(bandLevels, hwFreqs, subBassBoostDb, spatialEnabled)
-
+            val mappedDb = mapUiBandsToHwBands(
+                uiBands = effBands10.toList(),
+                hwCenterFreqsHz = hwFreqs,
+                subBassDb = 0f, // already incorporated into effBands10
+                spatial = false
+            )
             for (i in 0 until numBands) {
                 val millibels = (mappedDb[i] * 100f).roundToInt().coerceIn(minMb, maxMb).toShort()
                 eq.setBandLevel(i.toShort(), millibels)
@@ -374,40 +427,24 @@ object AudioEffectsManager {
         } catch (_: Throwable) {}
     }
 
-    private fun applyBassBoostSettings() {
-        if (shouldBypassHardwareDsp()) return
-        val bb = bassBoost ?: return
-        try {
-            val useHwBass = masterEnabled && (subBassBoostDb > 0.1f)
-            bb.enabled = useHwBass
-            if (useHwBass && bb.strengthSupported) {
-                val strength = ((subBassBoostDb / 10f) * 1000).roundToInt().coerceIn(0, 1000).toShort()
-                bb.setStrength(strength)
-            }
-        } catch (_: Throwable) {}
-    }
-
     private fun applyVirtualizerSettings() {
-        if (shouldBypassHardwareDsp()) return
         val virt = virtualizer ?: return
         try {
             val useHwVirt = masterEnabled && spatialEnabled
             virt.enabled = useHwVirt
             @Suppress("DEPRECATION")
             if (useHwVirt && virt.strengthSupported) {
-                virt.setStrength(650.toShort())
+                virt.setStrength(550.toShort())
             }
         } catch (_: Throwable) {}
     }
 
-    private fun applyLoudnessSettings() {
-        if (shouldBypassHardwareDsp()) return
+    private fun applyFallbackLoudnessSettings(positiveGainDb: Float) {
         val le = loudnessEnhancer ?: return
         try {
-            val effPreamp = effectivePreampOffsetDb()
-            if (masterEnabled && effPreamp > 0.2f) {
+            if (positiveGainDb > 0.2f) {
                 le.enabled = true
-                val targetMb = (effPreamp * 100f).roundToInt().coerceIn(0, 900)
+                val targetMb = (positiveGainDb * 100f).roundToInt().coerceIn(0, 900)
                 le.setTargetGain(targetMb)
             } else {
                 le.setTargetGain(0)
@@ -416,26 +453,15 @@ object AudioEffectsManager {
         } catch (_: Throwable) {}
     }
 
-    @Synchronized
-    fun releaseEffects() {
+    private fun releaseEqualizerOnly() {
         try {
             equalizer?.enabled = false
             equalizer?.release()
         } catch (_: Throwable) {}
         equalizer = null
+    }
 
-        try {
-            bassBoost?.enabled = false
-            bassBoost?.release()
-        } catch (_: Throwable) {}
-        bassBoost = null
-
-        try {
-            virtualizer?.enabled = false
-            virtualizer?.release()
-        } catch (_: Throwable) {}
-        virtualizer = null
-
+    private fun releaseLoudnessOnly() {
         try {
             loudnessEnhancer?.enabled = false
             loudnessEnhancer?.release()
@@ -443,10 +469,34 @@ object AudioEffectsManager {
         loudnessEnhancer = null
     }
 
+    private fun releaseVirtualizerOnly() {
+        try {
+            virtualizer?.enabled = false
+            virtualizer?.release()
+        } catch (_: Throwable) {}
+        virtualizer = null
+    }
+
+    private fun releaseFallbackEqAndLoudness() {
+        releaseEqualizerOnly()
+        releaseLoudnessOnly()
+    }
+
+    @Synchronized
+    fun releaseEffects() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            dynamicsProcessingHandle?.let { DynamicsProcessingBridge.release(it) }
+        }
+        dynamicsProcessingHandle = null
+        releaseFallbackEqAndLoudness()
+        releaseVirtualizerOnly()
+    }
+
     /** Test helper to reset mutable state between unit tests. */
     @Synchronized
     internal fun resetForTest() {
         releaseEffects()
+        dynamicsUnsupportedForSession = false
         currentAudioSessionId = C.AUDIO_SESSION_ID_UNSET
         masterEnabled = true
         bandLevels = List(10) { 0f }
@@ -459,7 +509,93 @@ object AudioEffectsManager {
         replayGainPreampDb = 0f
         activeTrackRgDb = null
         activeAlbumRgDb = null
-        bluetoothVolumeStabilizerEnabled = false
         playerVolumeListener = null
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private object DynamicsProcessingBridge {
+        fun tryCreate(audioSessionId: Int): Any? {
+            return try {
+                val postEq = DynamicsProcessing.Eq(true, true, 10)
+                for (i in 0 until 10) {
+                    postEq.setBand(i, DynamicsProcessing.EqBand(true, POST_EQ_CUTOFF_HZ[i], 0f))
+                }
+                val limiter = DynamicsProcessing.Limiter(
+                    /* inUse = */ true,
+                    /* enabled = */ false,
+                    /* linkGroup = */ 0,
+                    /* attackTime = */ 2f,
+                    /* releaseTime = */ 60f,
+                    /* ratio = */ 4f,
+                    /* threshold = */ -0.5f,
+                    /* postGain = */ 0f
+                )
+                val config = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    /* channelCount = */ 2,
+                    /* preEqInUse = */ false,
+                    /* preEqBandCount = */ 0,
+                    /* mbcInUse = */ false,
+                    /* mbcBandCount = */ 0,
+                    /* postEqInUse = */ true,
+                    /* postEqBandCount = */ 10,
+                    /* limiterInUse = */ true
+                )
+                    .setPostEqAllChannelsTo(postEq)
+                    .setLimiterAllChannelsTo(limiter)
+                    .setInputGainAllChannelsTo(0f)
+                    .build()
+
+                DynamicsProcessing(0, audioSessionId, config).apply {
+                    enabled = true
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        fun apply(
+            handle: Any,
+            bands10: FloatArray,
+            eqActive: Boolean,
+            inputGainDb: Float,
+            limiterEnabled: Boolean
+        ): Boolean {
+            val dp = handle as? DynamicsProcessing ?: return false
+            return try {
+                dp.enabled = true
+                dp.setInputGainAllChannelsTo(inputGainDb)
+                for (i in 0 until 10) {
+                    val gain = if (eqActive) bands10.getOrElse(i) { 0f } else 0f
+                    dp.setPostEqBandAllChannelsTo(
+                        i,
+                        DynamicsProcessing.EqBand(eqActive, POST_EQ_CUTOFF_HZ[i], gain)
+                    )
+                }
+                dp.setLimiterAllChannelsTo(
+                    DynamicsProcessing.Limiter(
+                        /* inUse = */ true,
+                        /* enabled = */ limiterEnabled,
+                        /* linkGroup = */ 0,
+                        /* attackTime = */ 2f,
+                        /* releaseTime = */ 60f,
+                        /* ratio = */ 4f,
+                        /* threshold = */ -0.5f,
+                        /* postGain = */ 0f
+                    )
+                )
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        fun release(handle: Any) {
+            val dp = handle as? DynamicsProcessing ?: return
+            try {
+                dp.enabled = false
+                dp.release()
+            } catch (_: Throwable) {}
+        }
     }
 }

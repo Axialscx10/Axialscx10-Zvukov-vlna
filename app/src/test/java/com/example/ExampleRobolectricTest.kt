@@ -94,7 +94,8 @@ class ExampleRobolectricTest {
     val app = ApplicationProvider.getApplicationContext<android.app.Application>()
     val vm = com.example.ui.SoundWaveViewModel(app)
     org.junit.Assert.assertNotNull(vm.uiState.value)
-    assertFalse(vm.uiState.value.bluetoothVolumeStabilizerEnabled)
+    assertEquals("TESLA_VU", vm.uiState.value.tvVisualizerModeId)
+    assertTrue(vm.uiState.value.prefetchNextTracksEnabled)
     assertFalse(vm.uiState.value.cellularTranscodingEnabled)
   }
 
@@ -138,23 +139,37 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `audio effects manager keeps eq active, applies preamp once, and interpolates 10 ui bands`() {
+  fun `audio effects manager handles single preamp, band mapping, sub-bass shelf, and flat bypass`() {
     val fx = com.example.playback.AudioEffectsManager
     fx.resetForTest()
     try {
-      assertFalse(fx.shouldBypassHardwareDsp())
-
-      // -6 dB preamp -> 10^(-6/20) ~= 0.5012 (single attenuation, NOT -12 dB = 0.25)
+      // Flat EQ with negative preamp -> bypassed AudioEffect, single volume attenuation in ExoPlayer
       fx.setBands(List(10) { 0f }, -6f)
+      assertFalse(fx.needsDspAttachment())
       val vol = fx.computePlayerVolume()
       assertTrue("Expected ~0.501 but was $vol", abs(vol - 0.5012f) < 0.02f)
 
+      // Boosting an EQ band activates DSP attachment
+      val boostedBands = listOf(8f, 0f, 0f, 0f, 6f, 0f, 0f, 0f, 0f, 0f)
+      fx.setBands(boostedBands, 0f)
+      assertTrue(fx.needsDspAttachment())
+
+      // Turning master OFF without positive ReplayGain returns cleanly to bypass
+      fx.setMasterEnabled(false)
+      assertFalse(fx.needsDspAttachment())
+      fx.setMasterEnabled(true)
+
       // All 10 UI bands (including 31 Hz & 500 Hz) contribute into a 5-band HW EQ
       val hwFreqs = floatArrayOf(60f, 230f, 910f, 3600f, 14000f)
-      val uiBands = listOf(8f, 0f, 0f, 0f, 6f, 0f, 0f, 0f, 0f, 0f)
-      val mapped = fx.mapUiBandsToHwBands(uiBands, hwFreqs, subBassDb = 0f, spatial = false)
+      val mapped = fx.mapUiBandsToHwBands(boostedBands, hwFreqs, subBassDb = 0f, spatial = false)
       assertTrue("Expected 31Hz to boost first HW band, got ${mapped[0]}", mapped[0] > 2.0f)
       assertTrue("Expected 500Hz to lift 910Hz HW band, got ${mapped[2]}", mapped[2] > 1.0f)
+
+      // Sub-bass low-shelf shapes 31 Hz > 62 Hz > 125 Hz cleanly without altering mids (>= 250 Hz)
+      val subEff = fx.computeEffectiveTenBands(List(10) { 0f }, subBassDb = 6f, spatial = false)
+      assertTrue(subEff[0] > subEff[1] && subEff[1] > subEff[2] && subEff[2] > 0.5f)
+      assertEquals(0f, subEff[3], 0.001f)
+      assertEquals(0f, subEff[5], 0.001f)
     } finally {
       fx.resetForTest()
     }
@@ -194,5 +209,133 @@ class ExampleRobolectricTest {
     assertEquals("al-77", loaded.quickPicks[0].coverArtId)
     assertTrue(loaded.quickPicks[0].imageUrl.contains("t=tok1"))
     cache.clearAll()
+  }
+
+  @Test
+  fun `audio meter bus calibrates rms dbfs and tracks resets cleanly`() {
+    val bus = com.example.playback.AudioMeterBus
+    bus.resetLevels()
+    try {
+      assertEquals(com.example.playback.AudioMeterBus.VU_MIN_DB, bus.rmsToVuDb(0f), 0.001f)
+      assertEquals(0f, bus.rmsToVuDb(0.199526f), 0.1f) // -14 dBFS = 0 VU
+      assertTrue(bus.rmsToVuDb(2.0f) <= com.example.playback.AudioMeterBus.VU_MAX_DB + 0.51f)
+
+      val testBands = FloatArray(16) { idx -> (idx + 1) / 20f }
+      bus.publish(leftRms = 0.2f, rightRms = 0.1f, leftPeak = 0.85f, rightPeak = 0.4f, bands16 = testBands)
+
+      val outBands = FloatArray(16)
+      val snap = bus.readSnapshot(outBands)
+      assertTrue(snap.isActive)
+      assertTrue(snap.leftVuDb > snap.rightVuDb)
+      assertEquals(testBands[0], outBands[0], 0.001f)
+      assertEquals(testBands[15], outBands[15], 0.001f)
+
+      bus.resetLevels()
+      val afterReset = bus.readSnapshot(outBands)
+      assertFalse(afterReset.isActive)
+      assertEquals(com.example.playback.AudioMeterBus.VU_MIN_DB, afterReset.leftVuDb, 0.001f)
+      assertEquals(0f, outBands[0], 0.001f)
+    } finally {
+      bus.resetLevels()
+    }
+  }
+
+  @Test
+  @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+  fun `metering audio processor passes pcm through bit-for-bit and publishes live levels`() {
+    val bus = com.example.playback.AudioMeterBus
+    bus.resetLevels()
+    val processor = com.example.playback.MeteringAudioProcessor()
+    try {
+      val fmt = androidx.media3.common.audio.AudioProcessor.AudioFormat(
+        48_000,
+        2,
+        androidx.media3.common.C.ENCODING_PCM_16BIT
+      )
+      val configured = processor.configure(fmt)
+      assertEquals(fmt, configured)
+      processor.flush()
+
+      val frames = 2048
+      val input = java.nio.ByteBuffer.allocateDirect(frames * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+      val originalBytes = ByteArray(frames * 4)
+      for (i in 0 until frames) {
+        val sample = (kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * i / 48_000.0) * 16_000.0).toInt().toShort()
+        input.putShort(sample)
+        input.putShort(sample)
+      }
+      input.flip()
+      input.duplicate().get(originalBytes)
+
+      processor.queueInput(input)
+      val output = processor.output
+      val outBytes = ByteArray(output.remaining())
+      output.get(outBytes)
+
+      org.junit.Assert.assertArrayEquals(originalBytes, outBytes)
+      val bands = FloatArray(16)
+      val snap = bus.readSnapshot(bands)
+      assertTrue("Expected AudioMeterBus active after 2048 PCM frames", snap.isActive)
+      assertTrue("Expected mid/high 1kHz band energy > 0.1f, got ${bands[7]}", bands[7] > 0.1f)
+    } finally {
+      processor.reset()
+      bus.resetLevels()
+    }
+  }
+
+  @Test
+  fun `tesla vu angle mapping and ballistics remain monotonic and bounded`() {
+    val aMin = com.example.ui.components.vuDbToAngleDeg(-20f)
+    val aMid = com.example.ui.components.vuDbToAngleDeg(-3f)
+    val aZero = com.example.ui.components.vuDbToAngleDeg(0f)
+    val aMax = com.example.ui.components.vuDbToAngleDeg(3f)
+    assertTrue(aMin < aMid && aMid < aZero && aZero < aMax)
+    assertEquals(-44f, aMin, 0.01f)
+    assertEquals(23f, aZero, 0.01f)
+    assertEquals(44f, aMax, 0.01f)
+
+    var needle = -20f
+    repeat(10) {
+      val prev = needle
+      needle = com.example.ui.components.stepVuNeedle(needle, 0f, 0.016f)
+      assertFalse(needle.isNaN())
+      assertTrue(needle > prev && needle <= 0.01f)
+    }
+    repeat(10) {
+      val prev = needle
+      needle = com.example.ui.components.stepVuNeedle(needle, -20f, 0.016f)
+      assertTrue(needle < prev && needle >= -20f)
+    }
+  }
+
+  @Test
+  fun `media cache keys are deterministic and distinct across transcode profiles`() {
+    val rawKey1 = com.example.playback.MediaCacheManager.buildTrackCacheKey("song42", "raw", null)
+    val rawKey2 = com.example.playback.MediaCacheManager.buildTrackCacheKey("song42", null, 0)
+    val mp3Key = com.example.playback.MediaCacheManager.buildTrackCacheKey("song42", "mp3", 320)
+    val opusKey = com.example.playback.MediaCacheManager.buildTrackCacheKey("song42", "opus", 192)
+
+    assertEquals(rawKey1, rawKey2)
+    assertTrue(rawKey1 != mp3Key && mp3Key != opusKey)
+  }
+
+  @Test
+  fun `sliceQueueWindow preserves preceding album tracks when starting mid-album`() {
+    val albumTracks = (1..12).map { idx ->
+      com.example.data.TrackItem(id = "t$idx", title = "Track $idx", artist = "Band", album = "Album", duration = "3:30", badge = "FLAC", imageUrl = "")
+    }
+    val (smallWindow, smallIdx) = com.example.ui.sliceQueueWindow(albumTracks, startIndex = 4, maxSize = 100)
+    assertEquals(12, smallWindow.size)
+    assertEquals(4, smallIdx)
+    assertEquals("t1", smallWindow.first().id)
+
+    val bigList = (1..150).map { idx ->
+      com.example.data.TrackItem(id = "b$idx", title = "Track $idx", artist = "Band", album = "Big", duration = "3:30", badge = "FLAC", imageUrl = "")
+    }
+    val (largeWindow, largeIdx) = com.example.ui.sliceQueueWindow(bigList, startIndex = 50, maxSize = 100)
+    assertEquals(100, largeWindow.size)
+    assertEquals(20, largeIdx)
+    assertEquals("b51", largeWindow[largeIdx].id)
+    assertEquals("b31", largeWindow.first().id)
   }
 }
