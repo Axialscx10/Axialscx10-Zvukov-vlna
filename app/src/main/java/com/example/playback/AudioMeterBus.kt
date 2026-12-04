@@ -19,6 +19,8 @@ data class AudioMeterSnapshot(
 object AudioMeterBus {
     const val VU_MIN_DB = -20f
     const val VU_MAX_DB = 3f
+    const val WAVEFORM_SIZE = 128
+
     /**
      * Calibrated for modern mastered music (-8.5 dBFS RMS ≈ 0.376 maps to 0 VU) so normal
      * vocal/instrument passages dance dynamically between -7 and 0 VU and only real drum/chorus
@@ -29,6 +31,8 @@ object AudioMeterBus {
 
     private val lock = Any()
     private val bands = FloatArray(16)
+    private val waveformL = FloatArray(WAVEFORM_SIZE)
+    private val waveformR = FloatArray(WAVEFORM_SIZE)
 
     @Volatile
     private var leftVuDb: Float = VU_MIN_DB
@@ -62,7 +66,9 @@ object AudioMeterBus {
         rightRms: Float,
         leftPeak: Float,
         rightPeak: Float,
-        bands16: FloatArray
+        bands16: FloatArray,
+        waveLeft: FloatArray? = null,
+        waveRight: FloatArray? = null
     ) {
         val lVu = rmsToVuDb(leftRms)
         val rVu = rmsToVuDb(rightRms)
@@ -78,6 +84,13 @@ object AudioMeterBus {
             val count = minOf(bands.size, bands16.size)
             for (i in 0 until count) {
                 bands[i] = bands16[i].coerceIn(0f, 1f)
+            }
+            if (waveLeft != null && waveRight != null) {
+                val wCount = minOf(waveformL.size, minOf(waveLeft.size, waveRight.size))
+                for (i in 0 until wCount) {
+                    waveformL[i] = waveLeft[i].coerceIn(-1f, 1f)
+                    waveformR[i] = waveRight[i].coerceIn(-1f, 1f)
+                }
             }
             lastUpdateElapsedMs = now
         }
@@ -115,6 +128,31 @@ object AudioMeterBus {
         readSnapshot(out)
     }
 
+    /**
+     * Copies the latest zero-crossing-aligned stereo PCM waveform snapshot ([-1f..1f])
+     * into pre-allocated caller buffers. Returns true when playback metering is active.
+     */
+    fun readWaveform(leftOut: FloatArray, rightOut: FloatArray): Boolean {
+        val now = elapsedRealtimeSafe()
+        synchronized(lock) {
+            val age = now - lastUpdateElapsedMs
+            val active = lastUpdateElapsedMs > 0L && age in 0L..STALE_TIMEOUT_MS
+            if (!active) {
+                leftOut.fill(0f)
+                rightOut.fill(0f)
+                return false
+            }
+            val lCount = minOf(leftOut.size, waveformL.size)
+            System.arraycopy(waveformL, 0, leftOut, 0, lCount)
+            if (leftOut.size > lCount) leftOut.fill(0f, lCount, leftOut.size)
+
+            val rCount = minOf(rightOut.size, waveformR.size)
+            System.arraycopy(waveformR, 0, rightOut, 0, rCount)
+            if (rightOut.size > rCount) rightOut.fill(0f, rCount, rightOut.size)
+            return true
+        }
+    }
+
     fun resetLevels() {
         synchronized(lock) {
             leftVuDb = VU_MIN_DB
@@ -122,6 +160,8 @@ object AudioMeterBus {
             leftPeakDb = VU_MIN_DB
             rightPeakDb = VU_MIN_DB
             bands.fill(0f)
+            waveformL.fill(0f)
+            waveformR.fill(0f)
             lastUpdateElapsedMs = 0L
         }
     }

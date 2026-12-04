@@ -28,8 +28,12 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
     private val goertzelCoeffs = FloatArray(BAND_COUNT)
     private val goertzelValid = BooleanArray(BAND_COUNT)
     private val monoWindow = FloatArray(MONO_WINDOW_SIZE)
+    private val leftWindow = FloatArray(MONO_WINDOW_SIZE)
+    private val rightWindow = FloatArray(MONO_WINDOW_SIZE)
     private val hannWindow = FloatArray(MONO_WINDOW_SIZE)
     private val bandsOut = FloatArray(BAND_COUNT)
+    private val waveLeftOut = FloatArray(AudioMeterBus.WAVEFORM_SIZE)
+    private val waveRightOut = FloatArray(AudioMeterBus.WAVEFORM_SIZE)
 
     private var monoWritePos = 0
     private var monoFilled = 0
@@ -127,6 +131,8 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
             sumSqL += (l * l).toDouble()
             sumSqR += (r * r).toDouble()
 
+            leftWindow[monoWritePos] = l
+            rightWindow[monoWritePos] = r
             monoWindow[monoWritePos] = (l + r) * 0.5f
             monoWritePos = (monoWritePos + 1) % MONO_WINDOW_SIZE
             if (monoFilled < MONO_WINDOW_SIZE) monoFilled++
@@ -180,12 +186,15 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
         val rmsR = sqrt(sumSqR / count).toFloat()
 
         computeBands16()
+        extractTriggeredWaveform()
         AudioMeterBus.publish(
             leftRms = rmsL,
             rightRms = rmsR,
             leftPeak = peakL,
             rightPeak = peakR,
-            bands16 = bandsOut
+            bands16 = bandsOut,
+            waveLeft = waveLeftOut,
+            waveRight = waveRightOut
         )
 
         sumSqL = 0.0
@@ -230,6 +239,42 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
         }
     }
 
+    private fun extractTriggeredWaveform() {
+        val avail = monoFilled
+        val outCount = AudioMeterBus.WAVEFORM_SIZE
+        if (avail < outCount) {
+            waveLeftOut.fill(0f)
+            waveRightOut.fill(0f)
+            return
+        }
+        val span = minOf(avail, WAVEFORM_SPAN_FRAMES)
+        val windowStartOffset = minOf(avail, span + 256)
+        val baseIdx = (monoWritePos - windowStartOffset + MONO_WINDOW_SIZE) % MONO_WINDOW_SIZE
+        val maxSearch = (windowStartOffset - span).coerceAtLeast(0)
+        var triggerOffset = maxSearch
+        if (maxSearch >= 2) {
+            var prev = leftWindow[baseIdx]
+            for (i in 1 until maxSearch) {
+                var idx = baseIdx + i
+                if (idx >= MONO_WINDOW_SIZE) idx -= MONO_WINDOW_SIZE
+                val curr = leftWindow[idx]
+                if (prev <= 0f && curr > 0f) {
+                    triggerOffset = i
+                    break
+                }
+                prev = curr
+            }
+        }
+        val trigStartIdx = (baseIdx + triggerOffset) % MONO_WINDOW_SIZE
+        for (i in 0 until outCount) {
+            val offset = (i * span) / outCount
+            var idx = trigStartIdx + offset
+            if (idx >= MONO_WINDOW_SIZE) idx -= MONO_WINDOW_SIZE
+            waveLeftOut[i] = leftWindow[idx].coerceIn(-1f, 1f)
+            waveRightOut[i] = rightWindow[idx].coerceIn(-1f, 1f)
+        }
+    }
+
     override fun onFlush() {
         resetAccumulators()
         AudioMeterBus.resetLevels()
@@ -244,7 +289,11 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
         monoWritePos = 0
         monoFilled = 0
         monoWindow.fill(0f)
+        leftWindow.fill(0f)
+        rightWindow.fill(0f)
         bandsOut.fill(0f)
+        waveLeftOut.fill(0f)
+        waveRightOut.fill(0f)
         sumSqL = 0.0
         sumSqR = 0.0
         peakL = 0f
@@ -256,5 +305,6 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
         private const val BAND_COUNT = 16
         private const val MONO_WINDOW_SIZE = 1024
         private const val PUBLISH_INTERVAL_FRAMES = 1024
+        private const val WAVEFORM_SPAN_FRAMES = 256
     }
 }

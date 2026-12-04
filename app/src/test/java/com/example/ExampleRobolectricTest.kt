@@ -361,4 +361,99 @@ class ExampleRobolectricTest {
     assertEquals("b51", largeWindow[largeIdx].id)
     assertEquals("b31", largeWindow.first().id)
   }
+
+  @Test
+  fun `audio meter bus publishes and clears stereo waveforms safely`() {
+    val bus = com.example.playback.AudioMeterBus
+    bus.resetLevels()
+    val outL = FloatArray(com.example.playback.AudioMeterBus.WAVEFORM_SIZE) { 0.5f }
+    val outR = FloatArray(com.example.playback.AudioMeterBus.WAVEFORM_SIZE) { -0.5f }
+    try {
+      assertFalse(bus.readWaveform(outL, outR))
+      assertEquals(0f, outL[0], 0.001f)
+      assertEquals(0f, outR[0], 0.001f)
+
+      val inL = FloatArray(com.example.playback.AudioMeterBus.WAVEFORM_SIZE) { i ->
+        if (i == 0) 2.5f else kotlin.math.sin(i * 0.25).toFloat()
+      }
+      val inR = FloatArray(com.example.playback.AudioMeterBus.WAVEFORM_SIZE) { i ->
+        if (i == 0) -2.5f else kotlin.math.cos(i * 0.25).toFloat()
+      }
+      bus.publish(
+        leftRms = 0.25f,
+        rightRms = 0.20f,
+        leftPeak = 0.8f,
+        rightPeak = 0.7f,
+        bands16 = FloatArray(16) { 0.2f },
+        waveLeft = inL,
+        waveRight = inR
+      )
+
+      assertTrue(bus.readWaveform(outL, outR))
+      assertEquals(1.0f, outL[0], 0.001f)
+      assertEquals(-1.0f, outR[0], 0.001f)
+      assertEquals(inL[17], outL[17], 0.001f)
+      assertEquals(inR[17], outR[17], 0.001f)
+
+      bus.resetLevels()
+      assertFalse(bus.readWaveform(outL, outR))
+      assertEquals(0f, outL[17], 0.001f)
+    } finally {
+      bus.resetLevels()
+    }
+  }
+
+  @Test
+  @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+  fun `metering audio processor captures zero-crossing aligned stereo waveform`() {
+    val bus = com.example.playback.AudioMeterBus
+    bus.resetLevels()
+    val processor = com.example.playback.MeteringAudioProcessor()
+    try {
+      val fmt = androidx.media3.common.audio.AudioProcessor.AudioFormat(
+        48_000,
+        2,
+        androidx.media3.common.C.ENCODING_PCM_16BIT
+      )
+      processor.configure(fmt)
+      processor.flush()
+
+      val frames = 2048
+      val input = java.nio.ByteBuffer.allocateDirect(frames * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+      val originalBytes = ByteArray(frames * 4)
+      for (i in 0 until frames) {
+        val sampleL = (kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * i / 48_000.0) * 18_000.0).toInt().toShort()
+        val sampleR = (kotlin.math.sin(2.0 * kotlin.math.PI * 500.0 * i / 48_000.0) * 12_000.0).toInt().toShort()
+        input.putShort(sampleL)
+        input.putShort(sampleR)
+      }
+      input.flip()
+      input.duplicate().get(originalBytes)
+
+      processor.queueInput(input)
+      val output = processor.output
+      val outBytes = ByteArray(output.remaining())
+      output.get(outBytes)
+      org.junit.Assert.assertArrayEquals(originalBytes, outBytes)
+
+      val wL = FloatArray(com.example.playback.AudioMeterBus.WAVEFORM_SIZE)
+      val wR = FloatArray(com.example.playback.AudioMeterBus.WAVEFORM_SIZE)
+      assertTrue(bus.readWaveform(wL, wR))
+      // Triggered on rising zero-crossing of L -> starts positive or near zero and rises on next point
+      assertTrue("Expected rising zero-crossing on wL[0..1], got ${wL[0]} -> ${wL[1]}", wL[1] > wL[0] && wL[0] >= 0f)
+      assertTrue("Expected non-trivial L waveform energy", wL.maxOf { kotlin.math.abs(it) } > 0.4f)
+      assertTrue("Expected non-trivial R waveform energy", wR.maxOf { kotlin.math.abs(it) } > 0.25f)
+    } finally {
+      processor.reset()
+      bus.resetLevels()
+    }
+  }
+
+  @Test
+  fun `disco club uses full-bleed canvas mode while studio decks keep analog flag`() {
+    assertFalse(com.example.ui.components.TvVisualizerMode.DISCO_CLUB.isAnalogDeck)
+    assertTrue(com.example.ui.components.TvVisualizerMode.TESLA_VU.isAnalogDeck)
+    assertTrue(com.example.ui.components.TvVisualizerMode.MCINTOSH_BLUE.isAnalogDeck)
+    assertTrue(com.example.ui.components.TvVisualizerMode.REEL_TO_REEL.isAnalogDeck)
+  }
 }

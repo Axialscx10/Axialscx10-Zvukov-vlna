@@ -59,9 +59,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import com.example.R
 import com.example.data.LocalAppStrings
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -70,10 +73,14 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.cleanAlbumName
@@ -95,6 +102,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class TvVisualizerMode(
@@ -171,7 +179,7 @@ enum class TvVisualizerMode(
     );
 
     val isAnalogDeck: Boolean
-        get() = this == TESLA_VU || this == DISCO_CLUB || this == MCINTOSH_BLUE || this == REEL_TO_REEL
+        get() = this == TESLA_VU || this == MCINTOSH_BLUE || this == REEL_TO_REEL
 
     fun next(): TvVisualizerMode {
         val all = entries
@@ -238,6 +246,35 @@ internal fun stepVuNeedle(currentDb: Float, targetDb: Float, dtSec: Float): Floa
  * Real-PCM-driven audio visualizer canvas (30-60 FPS) reading decoded samples via [AudioMeterBus].
  * Requires zero microphone permissions and reacts solely to genuine playback audio—never random noise.
  */
+private class PlateRect {
+    var left: Float = 0f
+    var top: Float = 0f
+    var width: Float = 0f
+    var height: Float = 0f
+
+    fun fit16x9(canvasW: Float, canvasH: Float, srcW: Float, srcH: Float, cropToFill: Boolean) {
+        if (srcW <= 0f || srcH <= 0f) {
+            left = 0f
+            top = 0f
+            width = canvasW
+            height = canvasH
+            return
+        }
+        val scale = if (cropToFill) {
+            maxOf(canvasW / srcW, canvasH / srcH)
+        } else {
+            minOf(canvasW / srcW, canvasH / srcH)
+        }
+        width = srcW * scale
+        height = srcH * scale
+        left = (canvasW - width) * 0.5f
+        top = (canvasH - height) * 0.5f
+    }
+
+    fun px(nx: Float): Float = left + nx * width
+    fun py(ny: Float): Float = top + ny * height
+}
+
 @Composable
 fun TvAudioVisualizerCanvas(
     isPlaying: Boolean,
@@ -253,6 +290,8 @@ fun TvAudioVisualizerCanvas(
     val smoothLevels = remember { FloatArray(barCount) { 0.02f } }
     val peakLevels = remember { FloatArray(barCount) { 0.02f } }
     val liveBands16 = remember { FloatArray(16) { 0f } }
+    val waveLeft = remember { FloatArray(AudioMeterBus.WAVEFORM_SIZE) { 0f } }
+    val waveRight = remember { FloatArray(AudioMeterBus.WAVEFORM_SIZE) { 0f } }
 
     var timeSec by remember { mutableFloatStateOf(0f) }
     var vuNeedleL by remember { mutableFloatStateOf(AudioMeterBus.VU_MIN_DB) }
@@ -262,7 +301,21 @@ fun TvAudioVisualizerCanvas(
     var bulbWarmth by remember { mutableFloatStateOf(if (isPlaying) 1f else 0.32f) }
     var realBassEnergy by remember { mutableFloatStateOf(0f) }
     var realOverallEnergy by remember { mutableFloatStateOf(0f) }
+    var hasLiveWaveform by remember { mutableStateOf(false) }
     var frameTick by remember { mutableIntStateOf(0) }
+
+    val resources = LocalContext.current.resources
+    val activePlateBitmap = remember(mode, resources) {
+        val drawableRes = when (mode) {
+            TvVisualizerMode.DISCO_CLUB -> R.drawable.viz_disco_club_stage
+            TvVisualizerMode.MCINTOSH_BLUE -> R.drawable.viz_mcintosh_faceplate
+            TvVisualizerMode.REEL_TO_REEL -> R.drawable.viz_reel_deck_chassis
+            else -> null
+        }
+        drawableRes?.let { resId ->
+            runCatching { ImageBitmap.imageResource(resources, resId) }.getOrNull()
+        }
+    }
 
     LaunchedEffect(isPlaying, mode) {
         var lastFrameMs = -1L
@@ -275,12 +328,16 @@ fun TvAudioVisualizerCanvas(
 
                 val snap: AudioMeterSnapshot = AudioMeterBus.readSnapshot(liveBands16)
                 val audioActive = isPlaying && snap.isActive
+                val waveActive = audioActive && AudioMeterBus.readWaveform(waveLeft, waveRight)
+                hasLiveWaveform = waveActive
 
                 if (audioActive) {
                     timeSec += dt
                     settleIdleFrames = 0
                 } else {
                     liveBands16.fill(0f)
+                    waveLeft.fill(0f)
+                    waveRight.fill(0f)
                 }
 
                 // Smooth analog VU needle ballistics L / R
@@ -359,8 +416,8 @@ fun TvAudioVisualizerCanvas(
             }
 
             if (settleIdleFrames >= 4) break
-            // Smooth ~35-45 FPS cap on Android TV keeps D-pad navigation snappy
-            kotlinx.coroutines.delay(24L)
+            // Smooth ~45-50 FPS cap on Android TV keeps animations liquid & D-pad responsive
+            kotlinx.coroutines.delay(20L)
         }
     }
 
@@ -368,8 +425,9 @@ fun TvAudioVisualizerCanvas(
     val secondaryFixedColor = SecondaryFixed
     val synthwavePaths = remember { Array(3) { Path() } }
     val ribbonPath = remember { Path() }
+    val plateRect = remember { PlateRect() }
 
-    // Pre-allocated native Paints for crisp Tesla VU typography without per-frame allocations
+    // Pre-allocated native Paints for crisp Tesla / McIntosh VU typography without per-frame allocations
     val teslaPaints = remember { TeslaVuPaints() }
 
     Canvas(modifier = modifier) {
@@ -402,10 +460,14 @@ fun TvAudioVisualizerCanvas(
                     w = w,
                     h = h,
                     t = t,
+                    plate = activePlateBitmap,
+                    plateRect = plateRect,
                     smoothLevels = smoothLevels,
                     barCount = barCount,
                     bassEnergy = realBassEnergy,
                     overallEnergy = realOverallEnergy,
+                    vuL = vuNeedleL,
+                    vuR = vuNeedleR,
                     peakL = peakHoldL,
                     peakR = peakHoldR,
                     beamPath = synthwavePaths[0]
@@ -413,17 +475,18 @@ fun TvAudioVisualizerCanvas(
             }
 
             TvVisualizerMode.MCINTOSH_BLUE -> {
-                drawTeslaVuDeck(
+                drawMcIntoshPhotoDeck(
                     w = w,
                     h = h,
+                    plate = activePlateBitmap,
+                    plateRect = plateRect,
                     vuL = vuNeedleL,
                     vuR = vuNeedleR,
                     peakL = peakHoldL,
                     peakR = peakHoldR,
                     bulbWarmth = bulbWarmth,
                     isPlaying = isPlaying,
-                    paints = teslaPaints,
-                    isMcIntoshBlue = true
+                    paints = teslaPaints
                 )
             }
 
@@ -432,6 +495,8 @@ fun TvAudioVisualizerCanvas(
                     w = w,
                     h = h,
                     t = t,
+                    plate = activePlateBitmap,
+                    plateRect = plateRect,
                     vuL = vuNeedleL,
                     vuR = vuNeedleR,
                     peakL = peakHoldL,
@@ -476,6 +541,9 @@ fun TvAudioVisualizerCanvas(
                     t = t,
                     smoothLevels = smoothLevels,
                     barCount = barCount,
+                    waveLeft = waveLeft,
+                    waveRight = waveRight,
+                    hasLiveWaveform = hasLiveWaveform,
                     vuL = vuNeedleL,
                     vuR = vuNeedleR,
                     paths = synthwavePaths,
@@ -484,11 +552,17 @@ fun TvAudioVisualizerCanvas(
             }
 
             TvVisualizerMode.SPECTRUM -> {
-                val auraAlpha = (0.08f + realBassEnergy * 0.24f).coerceIn(0f, 0.38f)
+                drawRect(color = Color.Black, size = Size(w, h))
+                val auraAlpha = (0.08f + realBassEnergy * 0.28f).coerceIn(0f, 0.44f)
                 drawCircle(
-                    color = accentColor.copy(alpha = auraAlpha),
-                    center = Offset(w * 0.5f, h * 0.62f),
-                    radius = w * (0.32f + realBassEnergy * 0.08f)
+                    brush = Brush.radialGradient(
+                        colors = listOf(accentColor.copy(alpha = auraAlpha), Color.Transparent),
+                        center = Offset(w * 0.5f, h * 0.64f),
+                        radius = w * (0.34f + realBassEnergy * 0.08f)
+                    ),
+                    center = Offset(w * 0.5f, h * 0.64f),
+                    radius = w * (0.34f + realBassEnergy * 0.08f),
+                    blendMode = BlendMode.Plus
                 )
 
                 val baselineY = h * 0.73f
@@ -497,10 +571,10 @@ fun TvAudioVisualizerCanvas(
                 val horizontalPad = w * 0.04f
                 val usableW = w - horizontalPad * 2f
                 val slotW = usableW / barCount
-                val barW = (slotW * 0.68f).coerceAtLeast(3f)
+                val barW = (slotW * 0.66f).coerceAtLeast(3f)
                 val cornerR = CornerRadius(barW * 0.45f, barW * 0.45f)
-                val peakCapColor = Color.White.copy(alpha = 0.88f)
-                val reflectColor = primaryColor.copy(alpha = 0.24f)
+                val peakCapColor = Color.White.copy(alpha = 0.92f)
+                val reflectColor = primaryColor.copy(alpha = 0.28f)
 
                 val sharedBarBrush = Brush.verticalGradient(
                     colors = listOf(secondaryFixedColor, primaryColor, accentColor),
@@ -509,7 +583,7 @@ fun TvAudioVisualizerCanvas(
                 )
 
                 drawLine(
-                    color = Color.White.copy(alpha = 0.14f),
+                    color = secondaryFixedColor.copy(alpha = 0.22f),
                     start = Offset(horizontalPad, baselineY),
                     end = Offset(w - horizontalPad, baselineY),
                     strokeWidth = 1.5f
@@ -522,6 +596,15 @@ fun TvAudioVisualizerCanvas(
                     val barH = (lvl * maxBarHeight).coerceAtLeast(4f)
                     val topY = baselineY - barH
 
+                    if (lvl > 0.12f) {
+                        drawRoundRect(
+                            color = secondaryFixedColor.copy(alpha = (lvl * 0.22f).coerceIn(0f, 0.24f)),
+                            topLeft = Offset(x - 2f, topY - 2f),
+                            size = Size(barW + 4f, barH + 4f),
+                            cornerRadius = cornerR,
+                            blendMode = BlendMode.Plus
+                        )
+                    }
                     drawRoundRect(
                         brush = sharedBarBrush,
                         topLeft = Offset(x, topY),
@@ -534,7 +617,8 @@ fun TvAudioVisualizerCanvas(
                         color = peakCapColor,
                         topLeft = Offset(x, peakY),
                         size = Size(barW, 3f),
-                        cornerRadius = CornerRadius(2f, 2f)
+                        cornerRadius = CornerRadius(2f, 2f),
+                        blendMode = BlendMode.Plus
                     )
 
                     val reflectH = (lvl * reflectMaxHeight).coerceAtLeast(2f)
@@ -548,6 +632,7 @@ fun TvAudioVisualizerCanvas(
             }
 
             TvVisualizerMode.VINYL_PULSE -> {
+                drawRect(color = Color.Black, size = Size(w, h))
                 val cx = w * 0.5f
                 val cy = h * 0.5f
                 val minDim = minOf(w, h)
@@ -555,14 +640,15 @@ fun TvAudioVisualizerCanvas(
 
                 for (ring in 1..4) {
                     val phase = ((t * 0.42f + ring * 0.25f) % 1f)
-                    val ringR = baseRadius * (1.05f + phase * (1.15f + realBassEnergy * 0.55f))
-                    val ringAlpha = (1f - phase) * (0.08f + realBassEnergy * 0.34f)
+                    val ringR = baseRadius * (1.05f + phase * (1.18f + realBassEnergy * 0.55f))
+                    val ringAlpha = (1f - phase) * (0.12f + realBassEnergy * 0.42f)
                     drawCircle(
                         color = if (ring % 2 == 0) secondaryFixedColor.copy(alpha = ringAlpha)
                         else primaryColor.copy(alpha = ringAlpha),
                         center = Offset(cx, cy),
                         radius = ringR,
-                        style = Stroke(width = 2f + realBassEnergy * 3.5f)
+                        style = Stroke(width = 2.5f + realBassEnergy * 4f),
+                        blendMode = BlendMode.Plus
                     )
                 }
 
@@ -575,26 +661,40 @@ fun TvAudioVisualizerCanvas(
                     val sy = cy + sin(angleRad) * innerR
                     val ex = cx + cos(angleRad) * outerR
                     val ey = cy + sin(angleRad) * outerR
+                    val spokeColor = if (i % 2 == 0) primaryColor else secondaryFixedColor
 
                     drawLine(
-                        color = if (i % 2 == 0) primaryColor else secondaryFixedColor,
+                        color = spokeColor.copy(alpha = (0.35f + lvl * 0.65f).coerceIn(0f, 1f)),
                         start = Offset(sx, sy),
                         end = Offset(ex, ey),
-                        strokeWidth = 4.5f,
-                        cap = StrokeCap.Round
+                        strokeWidth = 5f,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Plus
                     )
                 }
 
-                drawCircle(color = Color(0xFF111217), center = Offset(cx, cy), radius = baseRadius)
+                drawCircle(color = Color(0xFF0A0B10), center = Offset(cx, cy), radius = baseRadius)
                 for (g in 1..6) {
                     val grooveR = baseRadius * (0.45f + g * 0.08f)
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.07f),
+                        color = Color.White.copy(alpha = 0.09f),
                         center = Offset(cx, cy),
                         radius = grooveR,
                         style = Stroke(width = 1.2f)
                     )
                 }
+                // Rotating vinyl studio specular sheen
+                val sheenAngle = t * 0.65f
+                drawArc(
+                    color = Color.White.copy(alpha = 0.18f),
+                    startAngle = (sheenAngle * 180f / PI.toFloat()) % 360f,
+                    sweepAngle = 42f,
+                    useCenter = false,
+                    topLeft = Offset(cx - baseRadius * 0.72f, cy - baseRadius * 0.72f),
+                    size = Size(baseRadius * 1.44f, baseRadius * 1.44f),
+                    style = Stroke(width = baseRadius * 0.34f),
+                    blendMode = BlendMode.Plus
+                )
                 drawCircle(
                     brush = Brush.sweepGradient(
                         colors = listOf(primaryColor, secondaryFixedColor, accentColor, primaryColor),
@@ -604,16 +704,28 @@ fun TvAudioVisualizerCanvas(
                     radius = baseRadius * 0.36f
                 )
                 drawCircle(
-                    color = Color(0xFF0B0C10),
+                    color = Color.Black,
                     center = Offset(cx, cy),
                     radius = baseRadius * 0.08f
                 )
             }
 
             TvVisualizerMode.SYNTHWAVE -> {
+                drawRect(color = Color.Black, size = Size(w, h))
                 val horizonY = h * 0.56f
                 val sunRadius = minOf(w, h) * (0.21f + realBassEnergy * 0.045f)
                 val sunCenter = Offset(w * 0.5f, horizonY - sunRadius * 0.25f)
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFF3D9A).copy(alpha = 0.26f + realBassEnergy * 0.24f), Color.Transparent),
+                        center = sunCenter,
+                        radius = sunRadius * 2.2f
+                    ),
+                    center = sunCenter,
+                    radius = sunRadius * 2.2f,
+                    blendMode = BlendMode.Plus
+                )
 
                 drawCircle(
                     brush = Brush.verticalGradient(
@@ -630,10 +742,11 @@ fun TvAudioVisualizerCanvas(
                     val startX = w * 0.5f + g * (w * 0.035f)
                     val endX = w * 0.5f + g * (w * 0.16f)
                     drawLine(
-                        color = primaryColor.copy(alpha = 0.24f),
+                        color = primaryColor.copy(alpha = 0.28f),
                         start = Offset(startX, horizonY),
                         end = Offset(endX, h),
-                        strokeWidth = 1.5f
+                        strokeWidth = 1.6f,
+                        blendMode = BlendMode.Plus
                     )
                 }
                 val scrollOffset = (t * 0.55f) % 1f
@@ -641,10 +754,11 @@ fun TvAudioVisualizerCanvas(
                     val p = (row + scrollOffset) / 9f
                     val y = horizonY + (p * p) * (h - horizonY)
                     drawLine(
-                        color = secondaryFixedColor.copy(alpha = (0.12f + p * 0.28f).coerceIn(0f, 0.45f)),
+                        color = secondaryFixedColor.copy(alpha = (0.14f + p * 0.34f).coerceIn(0f, 0.52f)),
                         start = Offset(0f, y),
                         end = Offset(w, y),
-                        strokeWidth = 1.5f
+                        strokeWidth = 1.6f,
+                        blendMode = BlendMode.Plus
                     )
                 }
 
@@ -666,17 +780,25 @@ fun TvAudioVisualizerCanvas(
                     val waveColor = when (layer) {
                         0 -> secondaryFixedColor
                         1 -> primaryColor
-                        else -> Color.White.copy(alpha = 0.78f)
+                        else -> Color.White.copy(alpha = 0.86f)
                     }
                     drawPath(
                         path = path,
+                        color = waveColor.copy(alpha = 0.30f),
+                        style = Stroke(width = (10f - layer * 2f).coerceAtLeast(4f), cap = StrokeCap.Round),
+                        blendMode = BlendMode.Plus
+                    )
+                    drawPath(
+                        path = path,
                         color = waveColor,
-                        style = Stroke(width = (5f - layer * 1.2f).coerceAtLeast(2f), cap = StrokeCap.Round)
+                        style = Stroke(width = (4.5f - layer * 1.1f).coerceAtLeast(2f), cap = StrokeCap.Round),
+                        blendMode = BlendMode.Plus
                     )
                 }
             }
 
             TvVisualizerMode.AMBIENT_SPACE -> {
+                drawRect(color = Color.Black, size = Size(w, h))
                 val cx1 = w * (0.35f + 0.10f * sin(t * 0.35f))
                 val cy1 = h * (0.42f + 0.08f * cos(t * 0.28f))
                 val cx2 = w * (0.68f + 0.09f * cos(t * 0.31f))
@@ -684,21 +806,23 @@ fun TvAudioVisualizerCanvas(
 
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(primaryColor.copy(alpha = 0.14f + realOverallEnergy * 0.24f), Color.Transparent),
+                        colors = listOf(primaryColor.copy(alpha = 0.18f + realOverallEnergy * 0.26f), Color.Transparent),
                         center = Offset(cx1, cy1),
                         radius = w * 0.45f
                     ),
                     center = Offset(cx1, cy1),
-                    radius = w * 0.45f
+                    radius = w * 0.45f,
+                    blendMode = BlendMode.Plus
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(secondaryFixedColor.copy(alpha = 0.12f + realBassEnergy * 0.20f), Color.Transparent),
+                        colors = listOf(secondaryFixedColor.copy(alpha = 0.16f + realBassEnergy * 0.24f), Color.Transparent),
                         center = Offset(cx2, cy2),
                         radius = w * 0.42f
                     ),
                     center = Offset(cx2, cy2),
-                    radius = w * 0.42f
+                    radius = w * 0.42f,
+                    blendMode = BlendMode.Plus
                 )
 
                 val starCount = 42
@@ -710,12 +834,13 @@ fun TvAudioVisualizerCanvas(
                     val px = ((baseX + t * speed) % 1f) * w
                     val py = ((baseY + sin(t * 0.5f + s) * 0.04f + 1f) % 1f) * h
                     val bin = s % barCount
-                    val radius = 1.8f + smoothLevels[bin] * 7f
+                    val radius = 1.8f + smoothLevels[bin] * 7.5f
                     drawCircle(
-                        color = if (s % 3 == 0) secondaryFixedColor.copy(alpha = 0.78f)
-                        else Color.White.copy(alpha = 0.65f),
+                        color = if (s % 3 == 0) secondaryFixedColor.copy(alpha = 0.85f)
+                        else Color.White.copy(alpha = 0.72f),
                         center = Offset(px, py),
-                        radius = radius
+                        radius = radius,
+                        blendMode = BlendMode.Plus
                     )
                 }
 
@@ -730,7 +855,15 @@ fun TvAudioVisualizerCanvas(
                 drawPath(
                     path = ribbonPath,
                     brush = Brush.horizontalGradient(colors = listOf(secondaryFixedColor, primaryColor, secondaryFixedColor)),
-                    style = Stroke(width = 4f, cap = StrokeCap.Round)
+                    style = Stroke(width = 10f, cap = StrokeCap.Round),
+                    alpha = 0.35f,
+                    blendMode = BlendMode.Plus
+                )
+                drawPath(
+                    path = ribbonPath,
+                    brush = Brush.horizontalGradient(colors = listOf(secondaryFixedColor, primaryColor, secondaryFixedColor)),
+                    style = Stroke(width = 4f, cap = StrokeCap.Round),
+                    blendMode = BlendMode.Plus
                 )
             }
         }
@@ -785,13 +918,13 @@ private fun DrawScope.drawTeslaVuDeck(
 ) {
     if (w < 60f || h < 50f) return
 
-    // 1. Brushed anodized faceplate (Charcoal aluminum for Tesla, Gloss Black/Titanium for McIntosh)
+    // 1. Deep Mini-LED dark-room brushed anodized faceplate
     drawRect(
         brush = Brush.verticalGradient(
             colors = if (isMcIntoshBlue) {
-                listOf(Color(0xFF141820), Color(0xFF0B0E14), Color(0xFF06080C))
+                listOf(Color(0xFF0A0D12), Color(0xFF050608), Color(0xFF020304))
             } else {
-                listOf(Color(0xFF282B31), Color(0xFF1A1C21), Color(0xFF121318))
+                listOf(Color(0xFF191B20), Color(0xFF0E1014), Color(0xFF07080B))
             }
         ),
         size = Size(w, h)
@@ -940,6 +1073,123 @@ private fun DrawScope.drawTeslaVuDeck(
     nativeCanvas.drawText(readText, w * 0.5f, footerY, paints.dbReadoutPaint)
 }
 
+/**
+ * Photorealistic McIntosh-style dark-room Sapphire Glass Amplifier Deck:
+ * Draws calibrated moving-coil needles, Watt/dB scales, Power Guard indicators,
+ * and subtle etched-glass emerald telemetry directly inside the empty blue glass windows.
+ */
+private fun DrawScope.drawMcIntoshPhotoDeck(
+    w: Float,
+    h: Float,
+    plate: ImageBitmap?,
+    plateRect: PlateRect,
+    vuL: Float,
+    vuR: Float,
+    peakL: Float,
+    peakR: Float,
+    bulbWarmth: Float,
+    isPlaying: Boolean,
+    paints: TeslaVuPaints
+) {
+    if (w < 60f || h < 50f) return
+    drawRect(color = Color.Black, size = Size(w, h))
+
+    if (plate == null) {
+        drawTeslaVuDeck(
+            w = w,
+            h = h,
+            vuL = vuL,
+            vuR = vuR,
+            peakL = peakL,
+            peakR = peakR,
+            bulbWarmth = bulbWarmth,
+            isPlaying = isPlaying,
+            paints = paints,
+            isMcIntoshBlue = true
+        )
+        return
+    }
+
+    plateRect.fit16x9(w, h, plate.width.toFloat(), plate.height.toFloat(), cropToFill = false)
+    drawImage(
+        image = plate,
+        dstOffset = IntOffset(plateRect.left.roundToInt(), plateRect.top.roundToInt()),
+        dstSize = IntSize(plateRect.width.roundToInt().coerceAtLeast(1), plateRect.height.roundToInt().coerceAtLeast(1))
+    )
+
+    // Calibrated pixel-measured sapphire meter window boxes on viz_mcintosh_faceplate.webp
+    val winTop = plateRect.py(0.344f)
+    val winBot = plateRect.py(0.578f)
+    val winH = (winBot - winTop).coerceAtLeast(20f)
+    val leftX = plateRect.px(0.171f)
+    val leftW = (plateRect.px(0.443f) - leftX).coerceAtLeast(30f)
+    val rightX = plateRect.px(0.558f)
+    val rightW = (plateRect.px(0.829f) - rightX).coerceAtLeast(30f)
+
+    drawSingleTeslaVuDial(
+        x = leftX,
+        y = winTop,
+        w = leftW,
+        h = winH,
+        channelCode = "CH1 L",
+        vuDb = vuL,
+        peakGlow = peakL,
+        bulbWarmth = bulbWarmth,
+        paints = paints,
+        isMcIntoshBlue = true,
+        overlayOnPhoto = true
+    )
+
+    drawSingleTeslaVuDial(
+        x = rightX,
+        y = winTop,
+        w = rightW,
+        h = winH,
+        channelCode = "CH2 R",
+        vuDb = vuR,
+        peakGlow = peakR,
+        bulbWarmth = bulbWarmth,
+        paints = paints,
+        isMcIntoshBlue = true,
+        overlayOnPhoto = true
+    )
+
+    // Etched dark-glass emerald/aqua typography & Power Guard LED above/below windows
+    val nativeCanvas = drawContext.canvas.nativeCanvas
+    paints.brandPaint.apply {
+        color = Color(0xFF4ADE80).copy(alpha = if (isPlaying) 0.92f else 0.50f).toArgb()
+        textAlign = Paint.Align.CENTER
+        textSize = (plateRect.height * 0.028f).coerceIn(10f, 24f)
+    }
+    nativeCanvas.drawText(
+        "SOLID STATE STEREO POWER AMPLIFIER",
+        plateRect.px(0.500f),
+        plateRect.py(0.248f),
+        paints.brandPaint
+    )
+    // Restore align left on shared paint
+    paints.brandPaint.textAlign = Paint.Align.LEFT
+
+    // Subtle pilot glow dot
+    val pilotPos = Offset(plateRect.px(0.500f), plateRect.py(0.678f))
+    val pilotR = (plateRect.height * 0.008f).coerceIn(3f, 6f)
+    val pilotColor = if (isPlaying) Color(0xFF00E676) else Color(0xFFEF4444)
+    drawCircle(
+        color = pilotColor.copy(alpha = if (isPlaying) 0.45f else 0.22f),
+        center = pilotPos,
+        radius = pilotR * 2.8f,
+        blendMode = BlendMode.Plus
+    )
+    drawCircle(color = pilotColor, center = pilotPos, radius = pilotR)
+
+    val readout = String.format(Locale.US, "POWER OUTPUT   •   L: %+.1f dB   |   R: %+.1f dB", vuL, vuR)
+    paints.dbReadoutPaint.apply {
+        color = Color(0xFF7DD3FC).copy(alpha = 0.85f).toArgb()
+        textSize = (plateRect.height * 0.025f).coerceIn(9f, 20f)
+    }
+    nativeCanvas.drawText(readout, plateRect.px(0.500f), plateRect.py(0.768f), paints.dbReadoutPaint)
+}
+
 private fun DrawScope.drawSingleTeslaVuDial(
     x: Float,
     y: Float,
@@ -950,17 +1200,20 @@ private fun DrawScope.drawSingleTeslaVuDial(
     peakGlow: Float,
     bulbWarmth: Float,
     paints: TeslaVuPaints,
-    isMcIntoshBlue: Boolean = false
+    isMcIntoshBlue: Boolean = false,
+    overlayOnPhoto: Boolean = false
 ) {
     val cornerR = CornerRadius((minOf(w, h) * 0.075f).coerceIn(6f, 18f))
 
-    // Recessed molded plastic surround
-    drawRoundRect(
-        color = Color(0xFF090A0D),
-        topLeft = Offset(x - 3f, y - 3f),
-        size = Size(w + 6f, h + 6f),
-        cornerRadius = cornerR
-    )
+    if (!overlayOnPhoto) {
+        // Recessed molded plastic surround
+        drawRoundRect(
+            color = Color(0xFF090A0D),
+            topLeft = Offset(x - 3f, y - 3f),
+            size = Size(w + 6f, h + 6f),
+            cornerRadius = cornerR
+        )
+    }
 
     // Backlit dial face: Warm tungsten cream/amber for Tesla, or Electric Sapphire Blue for McIntosh
     val litFactor = bulbWarmth.coerceIn(0.25f, 1f)
@@ -996,16 +1249,18 @@ private fun DrawScope.drawSingleTeslaVuDial(
     }
 
     clipRect(left = x, top = y, right = x + w, bottom = y + h) {
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(creamTop, creamMid, amberBottom),
-                startY = y,
-                endY = y + h
-            ),
-            topLeft = Offset(x, y),
-            size = Size(w, h),
-            cornerRadius = cornerR
-        )
+        if (!overlayOnPhoto) {
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(creamTop, creamMid, amberBottom),
+                    startY = y,
+                    endY = y + h
+                ),
+                topLeft = Offset(x, y),
+                size = Size(w, h),
+                cornerRadius = cornerR
+            )
+        }
 
         // Backlight hotspot glowing upward from bottom hinge
         val bulbCenter = Offset(x + w * 0.5f, y + h * 0.92f)
@@ -1013,8 +1268,8 @@ private fun DrawScope.drawSingleTeslaVuDial(
             brush = Brush.radialGradient(
                 colors = if (isMcIntoshBlue) {
                     listOf(
-                        Color(0xFF7DF9FF).copy(alpha = 0.52f * litFactor),
-                        Color(0xFF0099FF).copy(alpha = 0.22f * litFactor),
+                        Color(0xFF7DF9FF).copy(alpha = (if (overlayOnPhoto) 0.28f else 0.52f) * litFactor),
+                        Color(0xFF0099FF).copy(alpha = (if (overlayOnPhoto) 0.14f else 0.22f) * litFactor),
                         Color.Transparent
                     )
                 } else {
@@ -1028,7 +1283,8 @@ private fun DrawScope.drawSingleTeslaVuDial(
                 radius = maxOf(w, h) * 0.65f
             ),
             center = bulbCenter,
-            radius = maxOf(w, h) * 0.65f
+            radius = maxOf(w, h) * 0.65f,
+            blendMode = if (overlayOnPhoto) BlendMode.Plus else BlendMode.SrcOver
         )
 
         // Inner bezel top/side drop-shadow inside glass window
@@ -1218,9 +1474,10 @@ private fun DrawScope.drawSingleTeslaVuDial(
         val clampedGlow = peakGlow.coerceIn(0f, 1f)
         if (clampedGlow > 0.04f) {
             drawCircle(
-                color = Color(0xFFFF2E2E).copy(alpha = 0.55f * clampedGlow),
+                color = Color(0xFFFF2E2E).copy(alpha = 0.65f * clampedGlow),
                 center = peakLedCenter,
-                radius = peakLedR * 2.8f
+                radius = peakLedR * 3.1f,
+                blendMode = BlendMode.Plus
             )
         }
         drawCircle(color = Color(0xFF1A0909), center = peakLedCenter, radius = peakLedR * 1.25f)
@@ -1234,15 +1491,20 @@ private fun DrawScope.drawSingleTeslaVuDial(
             center = peakLedCenter,
             radius = peakLedR
         )
-        paints.pctLabelPaint.apply {
-            color = blackInk.copy(alpha = 0.76f).toArgb()
-            textSize = (labelFontSize * 0.72f).coerceAtLeast(6.5f)
+        paints.subBrandPaint.apply {
+            color = blackInk.copy(alpha = 0.80f).toArgb()
+            textSize = (labelFontSize * 0.68f).coerceAtLeast(6.5f)
         }
-        nativeCanvas.drawText("PEAK", peakLedCenter.x - peakLedR * 2.4f, peakLedCenter.y + peakLedR * 0.4f, paints.pctLabelPaint)
+        nativeCanvas.drawText(
+            if (isMcIntoshBlue) "POWER GUARD" else "PEAK",
+            peakLedCenter.x - peakLedR * 1.9f,
+            peakLedCenter.y + peakLedR * 0.42f,
+            paints.subBrandPaint
+        )
 
         // Subtle diagonal glass highlight sheen
         drawLine(
-            color = Color.White.copy(alpha = 0.14f),
+            color = Color.White.copy(alpha = if (overlayOnPhoto) 0.08f else 0.14f),
             start = Offset(x + w * 0.04f, y + h * 0.25f),
             end = Offset(x + w * 0.28f, y + h * 0.03f),
             strokeWidth = (minOf(w, h) * 0.055f).coerceIn(4f, 14f),
@@ -1250,14 +1512,16 @@ private fun DrawScope.drawSingleTeslaVuDial(
         )
     }
 
-    // Crisp outer glass hairline
-    drawRoundRect(
-        color = if (isMcIntoshBlue) Color(0xFF38BDF8).copy(alpha = 0.45f) else Color(0xFF454954),
-        topLeft = Offset(x, y),
-        size = Size(w, h),
-        cornerRadius = cornerR,
-        style = Stroke(width = 1.6f)
-    )
+    if (!overlayOnPhoto) {
+        // Crisp outer glass hairline
+        drawRoundRect(
+            color = if (isMcIntoshBlue) Color(0xFF38BDF8).copy(alpha = 0.45f) else Color(0xFF454954),
+            topLeft = Offset(x, y),
+            size = Size(w, h),
+            cornerRadius = cornerR,
+            style = Stroke(width = 1.6f)
+        )
+    }
 }
 
 /**
@@ -1269,6 +1533,8 @@ private fun DrawScope.drawReelToReelDeck(
     w: Float,
     h: Float,
     t: Float,
+    plate: ImageBitmap?,
+    plateRect: PlateRect,
     vuL: Float,
     vuR: Float,
     peakL: Float,
@@ -1277,171 +1543,119 @@ private fun DrawScope.drawReelToReelDeck(
     paints: TeslaVuPaints
 ) {
     if (w < 80f || h < 60f) return
+    drawRect(color = Color.Black, size = Size(w, h))
 
-    // Brushed dark slate & silver two-tone studio tape deck chassis
+    if (plate != null) {
+        plateRect.fit16x9(w, h, plate.width.toFloat(), plate.height.toFloat(), cropToFill = false)
+        drawImage(
+            image = plate,
+            dstOffset = IntOffset(plateRect.left.roundToInt(), plateRect.top.roundToInt()),
+            dstSize = IntSize(plateRect.width.roundToInt().coerceAtLeast(1), plateRect.height.roundToInt().coerceAtLeast(1))
+        )
+
+        // Calibrated platter spindle centers & flange radius on viz_reel_deck_chassis.webp
+        val leftReelCenter = Offset(plateRect.px(0.260f), plateRect.py(0.318f))
+        val rightReelCenter = Offset(plateRect.px(0.740f), plateRect.py(0.318f))
+        val reelR = (plateRect.width * 0.138f).coerceAtLeast(24f)
+
+        // Live magnetic oxide tape threaded across the deck's tension rollers & headblock
+        val gLeftArm = Offset(plateRect.px(0.195f), plateRect.py(0.728f))
+        val gLeftLower = Offset(plateRect.px(0.354f), plateRect.py(0.758f))
+        val gHeadL = Offset(plateRect.px(0.410f), plateRect.py(0.708f))
+        val gHeadR = Offset(plateRect.px(0.585f), plateRect.py(0.708f))
+        val gCapstan = Offset(plateRect.px(0.640f), plateRect.py(0.748f))
+        val gRightArm = Offset(plateRect.px(0.805f), plateRect.py(0.728f))
+        val leftExit = Offset(leftReelCenter.x - reelR * 0.84f, leftReelCenter.y + reelR * 0.45f)
+        val rightEntry = Offset(rightReelCenter.x + reelR * 0.84f, rightReelCenter.y + reelR * 0.45f)
+        val tapeW = (plateRect.width * 0.0024f).coerceIn(2f, 4.5f)
+        val tapeDark = Color(0xFF4E342E)
+        val tapeSheen = Color(0xFF8D6E63)
+
+        val segments = listOf(
+            leftExit to gLeftArm,
+            gLeftArm to gLeftLower,
+            gLeftLower to gHeadL,
+            gHeadL to gHeadR,
+            gHeadR to gCapstan,
+            gCapstan to gRightArm,
+            gRightArm to rightEntry
+        )
+        for ((p0, p1) in segments) {
+            drawLine(color = tapeDark, start = p0, end = p1, strokeWidth = tapeW, cap = StrokeCap.Round)
+            drawLine(color = tapeSheen.copy(alpha = 0.45f), start = p0, end = p1, strokeWidth = tapeW * 0.35f)
+        }
+
+        // Twin spinning 10.5" brushed aluminum NAB reels mounted directly on empty spindle hubs
+        val rotAngleL = t * 1.65f
+        val rotAngleR = t * 1.42f + 0.8f
+        drawSingleNabReel(leftReelCenter, reelR, rotAngleL, tapeFillFraction = 0.74f, isLeft = true)
+        drawSingleNabReel(rightReelCenter, reelR, rotAngleR, tapeFillFraction = 0.82f, isLeft = false)
+
+        // Bottom recessed meter cutout slot (x: 0.412..0.614, y: 0.844..0.934) with stereo VFD/LED bargraph
+        val slotLeft = plateRect.px(0.412f)
+        val slotTop = plateRect.py(0.844f)
+        val slotW = (plateRect.px(0.614f) - slotLeft).coerceAtLeast(40f)
+        val slotH = (plateRect.py(0.934f) - slotTop).coerceAtLeast(16f)
+        val segCount = 20
+        val barPadX = slotW * 0.06f
+        val barPadY = slotH * 0.18f
+        val innerW = slotW - barPadX * 2f
+        val segGap = (innerW * 0.012f).coerceIn(1.5f, 4f)
+        val segW = ((innerW - segGap * (segCount - 1)) / segCount).coerceAtLeast(2f)
+        val rowH = ((slotH - barPadY * 2f) * 0.38f).coerceAtLeast(3f)
+        val topRowY = slotTop + barPadY
+        val botRowY = slotTop + slotH - barPadY - rowH
+
+        val normL = ((vuL - AudioMeterBus.VU_MIN_DB) / (AudioMeterBus.VU_MAX_DB - AudioMeterBus.VU_MIN_DB)).coerceIn(0f, 1f)
+        val normR = ((vuR - AudioMeterBus.VU_MIN_DB) / (AudioMeterBus.VU_MAX_DB - AudioMeterBus.VU_MIN_DB)).coerceIn(0f, 1f)
+        val litL = (normL * segCount).toInt()
+        val litR = (normR * segCount).toInt()
+
+        for (s in 0 until segCount) {
+            val sx = barPadX + slotLeft + s * (segW + segGap)
+            val segColor = when {
+                s >= 17 -> Color(0xFFFF2E4C)
+                s >= 13 -> Color(0xFFFFC400)
+                else -> Color(0xFF00E676)
+            }
+            val lOn = s < litL || (s == segCount - 1 && peakL > 0.2f)
+            val rOn = s < litR || (s == segCount - 1 && peakR > 0.2f)
+
+            drawRoundRect(
+                color = if (lOn) segColor else segColor.copy(alpha = 0.08f),
+                topLeft = Offset(sx, topRowY),
+                size = Size(segW, rowH),
+                cornerRadius = CornerRadius(2f, 2f),
+                blendMode = if (lOn) BlendMode.Plus else BlendMode.SrcOver
+            )
+            drawRoundRect(
+                color = if (rOn) segColor else segColor.copy(alpha = 0.08f),
+                topLeft = Offset(sx, botRowY),
+                size = Size(segW, rowH),
+                cornerRadius = CornerRadius(2f, 2f),
+                blendMode = if (rOn) BlendMode.Plus else BlendMode.SrcOver
+            )
+        }
+
+        val nativeCanvas = drawContext.canvas.nativeCanvas
+        paints.dbReadoutPaint.apply {
+            color = Color(0xFF4ADE80).copy(alpha = 0.90f).toArgb()
+            textSize = (plateRect.height * 0.024f).coerceIn(9f, 18f)
+        }
+        val statusPrefix = if (isPlaying) "▶ 19 cm/s STUDIO MASTER" else "❚❚ PAUSE"
+        val readText = String.format(Locale.US, "%s   •   L: %+.1f dB   R: %+.1f dB", statusPrefix, vuL, vuR)
+        nativeCanvas.drawText(readText, plateRect.px(0.513f), plateRect.py(0.974f), paints.dbReadoutPaint)
+        return
+    }
+
+    // Fallback chassis if bitmap asset is unavailable
     drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(Color(0xFF1F2229), Color(0xFF15171D), Color(0xFF0E1014))
-        ),
+        brush = Brush.verticalGradient(colors = listOf(Color(0xFF14161B), Color(0xFF0A0B0E), Color(0xFF050608))),
         size = Size(w, h)
     )
-
-    // Lower brushed aluminum head-block panel
-    val headPanelTop = h * 0.68f
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(Color(0xFF353944), Color(0xFF23262E))
-        ),
-        topLeft = Offset(0f, headPanelTop),
-        size = Size(w, h - headPanelTop)
-    )
-    drawLine(
-        color = Color.White.copy(alpha = 0.18f),
-        start = Offset(0f, headPanelTop),
-        end = Offset(w, headPanelTop),
-        strokeWidth = 2f
-    )
-
-    // Twin 10.5-inch Aluminum NAB Reels
     val reelR = (minOf(w * 0.22f, h * 0.31f)).coerceAtLeast(24f)
-    val reelY = h * 0.36f
-    val leftReelCenter = Offset(w * 0.27f, reelY)
-    val rightReelCenter = Offset(w * 0.73f, reelY)
-
-    // Magnetic tape guides & head assembly
-    val leftGuide = Offset(w * 0.22f, h * 0.76f)
-    val rightGuide = Offset(w * 0.78f, h * 0.76f)
-    val headBlockCenter = Offset(w * 0.50f, h * 0.79f)
-
-    // Magnetic oxide tape path from left reel -> left guide -> heads -> right guide -> right reel
-    val tapeColor = Color(0xFF8D6E63)
-    drawLine(
-        color = tapeColor,
-        start = Offset(leftReelCenter.x - reelR * 0.68f, leftReelCenter.y + reelR * 0.35f),
-        end = leftGuide,
-        strokeWidth = 3f
-    )
-    drawLine(
-        color = tapeColor,
-        start = leftGuide,
-        end = Offset(headBlockCenter.x - w * 0.08f, headBlockCenter.y + 8f),
-        strokeWidth = 3f
-    )
-    drawLine(
-        color = tapeColor,
-        start = Offset(headBlockCenter.x - w * 0.08f, headBlockCenter.y + 8f),
-        end = Offset(headBlockCenter.x + w * 0.08f, headBlockCenter.y + 8f),
-        strokeWidth = 3f
-    )
-    drawLine(
-        color = tapeColor,
-        start = Offset(headBlockCenter.x + w * 0.08f, headBlockCenter.y + 8f),
-        end = rightGuide,
-        strokeWidth = 3f
-    )
-    drawLine(
-        color = tapeColor,
-        start = rightGuide,
-        end = Offset(rightReelCenter.x + reelR * 0.68f, rightReelCenter.y + reelR * 0.35f),
-        strokeWidth = 3f
-    )
-
-    // Stainless tape tension rollers
-    for (g in listOf(leftGuide, rightGuide)) {
-        drawCircle(color = Color(0xFF0E1014), center = g, radius = reelR * 0.14f)
-        drawCircle(color = Color(0xFFD1D5DB), center = g, radius = reelR * 0.11f)
-        drawCircle(color = Color(0xFF374151), center = g, radius = reelR * 0.05f)
-    }
-
-    // Center brushed head-shield block ("TESLA B115 HI-FI STEREO")
-    val hbW = w * 0.22f
-    val hbH = h * 0.16f
-    drawRoundRect(
-        brush = Brush.verticalGradient(colors = listOf(Color(0xFF4B5262), Color(0xFF1E2128))),
-        topLeft = Offset(headBlockCenter.x - hbW * 0.5f, headBlockCenter.y - hbH * 0.5f),
-        size = Size(hbW, hbH),
-        cornerRadius = CornerRadius(10f, 10f)
-    )
-    drawRoundRect(
-        color = Color.White.copy(alpha = 0.25f),
-        topLeft = Offset(headBlockCenter.x - hbW * 0.5f, headBlockCenter.y - hbH * 0.5f),
-        size = Size(hbW, hbH),
-        cornerRadius = CornerRadius(10f, 10f),
-        style = Stroke(width = 1.6f)
-    )
-
-    val nativeCanvas = drawContext.canvas.nativeCanvas
-    paints.vuWordPaint.apply {
-        color = Color(0xFFE5E7EB).toArgb()
-        textSize = (hbH * 0.30f).coerceIn(9f, 16f)
-    }
-    nativeCanvas.drawText("TESLA B115", headBlockCenter.x, headBlockCenter.y + hbH * 0.10f, paints.vuWordPaint)
-
-    // Draw Left & Right spinning reels (slightly different rotation speeds for realistic supply/takeup)
-    val rotAngleL = t * 1.65f
-    val rotAngleR = t * 1.42f + 0.8f
-    drawSingleNabReel(leftReelCenter, reelR, rotAngleL, tapeFillFraction = 0.74f, isLeft = true)
-    drawSingleNabReel(rightReelCenter, reelR, rotAngleR, tapeFillFraction = 0.82f, isLeft = false)
-
-    // Center vertical dual-channel LED Peak Bargraph between the two reels
-    val meterW = (w * 0.075f).coerceIn(26f, 64f)
-    val meterH = (reelR * 1.65f).coerceAtLeast(48f)
-    val meterX = (w - meterW) * 0.5f
-    val meterY = reelY - meterH * 0.5f
-
-    drawRoundRect(
-        color = Color(0xFF090A0E),
-        topLeft = Offset(meterX, meterY),
-        size = Size(meterW, meterH),
-        cornerRadius = CornerRadius(8f, 8f)
-    )
-    drawRoundRect(
-        color = Color.White.copy(alpha = 0.16f),
-        topLeft = Offset(meterX, meterY),
-        size = Size(meterW, meterH),
-        cornerRadius = CornerRadius(8f, 8f),
-        style = Stroke(width = 1.5f)
-    )
-
-    val segments = 16
-    val pad = 5f
-    val segGap = 2.5f
-    val colW = (meterW - pad * 2f - 6f) * 0.5f
-    val segH = ((meterH - pad * 2f - segGap * (segments - 1)) / segments).coerceAtLeast(2f)
-    val normL = ((vuL - AudioMeterBus.VU_MIN_DB) / (AudioMeterBus.VU_MAX_DB - AudioMeterBus.VU_MIN_DB)).coerceIn(0f, 1f)
-    val normR = ((vuR - AudioMeterBus.VU_MIN_DB) / (AudioMeterBus.VU_MAX_DB - AudioMeterBus.VU_MIN_DB)).coerceIn(0f, 1f)
-    val litL = (normL * segments).toInt()
-    val litR = (normR * segments).toInt()
-
-    for (s in 0 until segments) {
-        val segY = meterY + meterH - pad - (s + 1) * segH - s * segGap
-        val segColor = when {
-            s >= 13 -> Color(0xFFFF2E4C)
-            s >= 10 -> Color(0xFFFFB300)
-            else -> Color(0xFF00E676)
-        }
-        drawRoundRect(
-            color = if (s < litL || (s == segments - 1 && peakL > 0.2f)) segColor else segColor.copy(alpha = 0.14f),
-            topLeft = Offset(meterX + pad, segY),
-            size = Size(colW, segH),
-            cornerRadius = CornerRadius(2f, 2f)
-        )
-        drawRoundRect(
-            color = if (s < litR || (s == segments - 1 && peakR > 0.2f)) segColor else segColor.copy(alpha = 0.14f),
-            topLeft = Offset(meterX + pad + colW + 6f, segY),
-            size = Size(colW, segH),
-            cornerRadius = CornerRadius(2f, 2f)
-        )
-    }
-
-    // Digital tape counter & dB readout
-    paints.dbReadoutPaint.apply {
-        color = Color(0xFF4ADE80).toArgb()
-        textSize = (h * 0.042f).coerceIn(10f, 17f)
-    }
-    val statusPrefix = if (isPlaying) "▶ PLAY 19 cm/s" else "❚❚ PAUSE"
-    val readText = String.format(Locale.US, "%s   •   L: %+.1f dB   R: %+.1f dB", statusPrefix, vuL, vuR)
-    nativeCanvas.drawText(readText, w * 0.5f, h * 0.95f, paints.dbReadoutPaint)
+    drawSingleNabReel(Offset(w * 0.27f, h * 0.36f), reelR, t * 1.65f, 0.74f, isLeft = true)
+    drawSingleNabReel(Offset(w * 0.73f, h * 0.36f), reelR, t * 1.42f + 0.8f, 0.82f, isLeft = false)
 }
 
 private fun DrawScope.drawSingleNabReel(
@@ -1451,27 +1665,42 @@ private fun DrawScope.drawSingleNabReel(
     tapeFillFraction: Float,
     isLeft: Boolean
 ) {
-    // Drop shadow
+    // Deep recessed drop shadow on chassis turntable pad
     drawCircle(
-        color = Color.Black.copy(alpha = 0.45f),
-        center = Offset(center.x + 4f, center.y + 6f),
-        radius = radius * 1.02f
+        color = Color.Black.copy(alpha = 0.62f),
+        center = Offset(center.x + 5f, center.y + 8f),
+        radius = radius * 1.03f
     )
-    // Dark magnetic tape pancake wound on hub
+    // Outer precision-lathed rim shadow
     drawCircle(
-        color = Color(0xFF121010),
+        color = Color(0xFF0E0D0D),
         center = center,
-        radius = radius * 0.98f
+        radius = radius * 0.985f
     )
+    // Wound brown iron-oxide magnetic tape pancake
+    val tapeR = radius * (0.38f + 0.50f * tapeFillFraction)
     drawCircle(
-        color = Color(0xFF2B1D19),
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0xFF1F1412), Color(0xFF3A241E), Color(0xFF1B1210)),
+            center = center,
+            radius = tapeR
+        ),
         center = center,
-        radius = radius * (0.36f + 0.52f * tapeFillFraction)
+        radius = tapeR
     )
-    // Metallic aluminum flange with 3 classic NAB cutouts
-    val flangeColor = if (isLeft) Color(0xFFD4D8E0) else Color(0xFFC8CDD8)
+    // Brushed aluminum front flange sheen
+    val flangeColor = if (isLeft) Color(0xFFDCE1EA) else Color(0xFFD0D6E2)
     drawCircle(
-        color = flangeColor.copy(alpha = 0.20f),
+        brush = Brush.sweepGradient(
+            colors = listOf(
+                flangeColor.copy(alpha = 0.30f),
+                flangeColor.copy(alpha = 0.14f),
+                flangeColor.copy(alpha = 0.36f),
+                flangeColor.copy(alpha = 0.14f),
+                flangeColor.copy(alpha = 0.30f)
+            ),
+            center = center
+        ),
         center = center,
         radius = radius
     )
@@ -1479,28 +1708,28 @@ private fun DrawScope.drawSingleNabReel(
         color = flangeColor,
         center = center,
         radius = radius,
-        style = Stroke(width = (radius * 0.07f).coerceAtLeast(2.5f))
+        style = Stroke(width = (radius * 0.065f).coerceAtLeast(2.5f))
     )
 
-    // 3 rotating brushed aluminum spokes (120° apart)
-    val spokeWidth = (radius * 0.22f).coerceAtLeast(6f)
+    // 3 rotating brushed aluminum NAB spokes (120° apart)
+    val spokeWidth = (radius * 0.21f).coerceAtLeast(6f)
     for (k in 0 until 3) {
         val a = angleRad + k * (2.0 * PI / 3.0).toFloat()
         val c = cos(a)
         val s = sin(a)
         drawLine(
-            color = flangeColor.copy(alpha = 0.88f),
-            start = Offset(center.x + c * (radius * 0.25f), center.y + s * (radius * 0.25f)),
-            end = Offset(center.x + c * (radius * 0.94f), center.y + s * (radius * 0.94f)),
+            color = flangeColor.copy(alpha = 0.92f),
+            start = Offset(center.x + c * (radius * 0.24f), center.y + s * (radius * 0.24f)),
+            end = Offset(center.x + c * (radius * 0.95f), center.y + s * (radius * 0.95f)),
             strokeWidth = spokeWidth,
             cap = StrokeCap.Butt
         )
     }
 
-    // Center NAB locking hub
-    drawCircle(color = Color(0xFF1F242D), center = center, radius = radius * 0.26f)
-    drawCircle(color = Color(0xFFE5E7EB), center = center, radius = radius * 0.15f)
-    drawCircle(color = Color(0xFF111827), center = center, radius = radius * 0.05f)
+    // Center NAB clamping hub over chassis spindle
+    drawCircle(color = Color(0xFF1A1E26), center = center, radius = radius * 0.24f)
+    drawCircle(color = Color(0xFFE5E7EB), center = center, radius = radius * 0.14f)
+    drawCircle(color = Color(0xFF111827), center = center, radius = radius * 0.048f)
 }
 
 /**
@@ -1519,12 +1748,7 @@ private fun DrawScope.drawLedMatrixAnalyzer(
 ) {
     if (w < 60f || h < 50f) return
 
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(Color(0xFF0A0D12), Color(0xFF05070A), Color(0xFF0A0D12))
-        ),
-        size = Size(w, h)
-    )
+    drawRect(color = Color.Black, size = Size(w, h))
 
     val cols = 32
     val rows = 18
@@ -1558,10 +1782,21 @@ private fun DrawScope.drawLedMatrixAnalyzer(
             val isLit = r < litRows
             val isPeakCap = r == peakRow && pk > 0.05f
 
+            if (isLit || isPeakCap) {
+                val glowColor = if (isPeakCap) Color.White else baseColor
+                drawRoundRect(
+                    color = glowColor.copy(alpha = 0.24f),
+                    topLeft = Offset(x - 2f, y - 2f),
+                    size = Size(segW + 4f, segH + 4f),
+                    cornerRadius = corner,
+                    blendMode = BlendMode.Plus
+                )
+            }
+
             val drawColor = when {
                 isPeakCap -> Color(0xFFFFFFFF)
                 isLit -> baseColor
-                else -> baseColor.copy(alpha = 0.09f)
+                else -> baseColor.copy(alpha = 0.045f)
             }
             drawRoundRect(
                 color = drawColor,
@@ -1596,24 +1831,26 @@ private fun DrawScope.drawPlasmaOrbVisualizer(
     secondaryColor: Color,
     accentColor: Color
 ) {
+    drawRect(color = Color.Black, size = Size(w, h))
     val cx = w * 0.5f
     val cy = h * 0.48f
     val minDim = minOf(w, h)
     val coreR = minDim * (0.14f + bassEnergy * 0.09f)
 
-    // Outer deep space plasma aura
+    // Deep pitch-black room plasma corona using additive optical blending
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                secondaryColor.copy(alpha = (0.28f + bassEnergy * 0.35f).coerceIn(0f, 0.7f)),
-                primaryColor.copy(alpha = 0.14f + overallEnergy * 0.20f),
+                secondaryColor.copy(alpha = (0.34f + bassEnergy * 0.40f).coerceIn(0f, 0.8f)),
+                primaryColor.copy(alpha = 0.16f + overallEnergy * 0.22f),
                 Color.Transparent
             ),
             center = Offset(cx, cy),
-            radius = minDim * (0.48f + bassEnergy * 0.12f)
+            radius = minDim * (0.50f + bassEnergy * 0.14f)
         ),
         center = Offset(cx, cy),
-        radius = minDim * (0.48f + bassEnergy * 0.12f)
+        radius = minDim * (0.50f + bassEnergy * 0.14f),
+        blendMode = BlendMode.Plus
     )
 
     // Radial frequency laser spikes shooting out from the plasma core
@@ -1621,7 +1858,7 @@ private fun DrawScope.drawPlasmaOrbVisualizer(
         val angle = (i.toFloat() / barCount) * (2f * PI.toFloat()) - t * 0.35f
         val lvl = smoothLevels[i]
         val innerR = coreR * 0.95f
-        val outerR = innerR + lvl * (minDim * 0.32f)
+        val outerR = innerR + lvl * (minDim * 0.34f)
         val c = cos(angle)
         val s = sin(angle)
 
@@ -1631,13 +1868,31 @@ private fun DrawScope.drawPlasmaOrbVisualizer(
             else -> accentColor
         }
         drawLine(
-            color = rayColor.copy(alpha = (0.45f + lvl * 0.55f).coerceIn(0f, 1f)),
+            color = rayColor.copy(alpha = (0.24f + lvl * 0.30f).coerceIn(0f, 0.56f)),
             start = Offset(cx + c * innerR, cy + s * innerR),
             end = Offset(cx + c * outerR, cy + s * outerR),
-            strokeWidth = 3.5f + lvl * 4f,
-            cap = StrokeCap.Round
+            strokeWidth = 9f + lvl * 6f,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Plus
+        )
+        drawLine(
+            color = rayColor.copy(alpha = (0.52f + lvl * 0.48f).coerceIn(0f, 1f)),
+            start = Offset(cx + c * innerR, cy + s * innerR),
+            end = Offset(cx + c * outerR, cy + s * outerR),
+            strokeWidth = 3.2f + lvl * 3.5f,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Plus
         )
     }
+
+    // Pulsating orbital plasma containment ring
+    drawCircle(
+        color = secondaryColor.copy(alpha = (0.28f + bassEnergy * 0.48f).coerceIn(0f, 0.8f)),
+        center = Offset(cx, cy),
+        radius = coreR * 1.18f,
+        style = Stroke(width = 3.5f + bassEnergy * 3f),
+        blendMode = BlendMode.Plus
+    )
 
     // Pulsating multi-layered plasma core
     for (k in 0..2) {
@@ -1647,18 +1902,20 @@ private fun DrawScope.drawPlasmaOrbVisualizer(
         val oy = cy + sin(phase) * offsetR
         drawCircle(
             color = when (k) {
-                0 -> secondaryColor.copy(alpha = 0.55f)
-                1 -> primaryColor.copy(alpha = 0.55f)
-                else -> Color.White.copy(alpha = 0.85f)
+                0 -> secondaryColor.copy(alpha = 0.58f)
+                1 -> primaryColor.copy(alpha = 0.58f)
+                else -> Color.White.copy(alpha = 0.90f)
             },
             center = Offset(ox, oy),
-            radius = coreR * (1f - k * 0.25f)
+            radius = coreR * (1f - k * 0.25f),
+            blendMode = BlendMode.Plus
         )
     }
 }
 
 /**
- * Dual-Channel CRT Phosphor Studio Oscilloscope with illuminated graticule grid.
+ * Dual-Channel CRT Phosphor Studio Oscilloscope driven by REAL zero-crossing-aligned stereo
+ * PCM samples captured from ExoPlayer via [AudioMeterBus.readWaveform], with 3-pass phosphor bloom.
  */
 private fun DrawScope.drawStudioOscilloscope(
     w: Float,
@@ -1666,6 +1923,9 @@ private fun DrawScope.drawStudioOscilloscope(
     t: Float,
     smoothLevels: FloatArray,
     barCount: Int,
+    waveLeft: FloatArray,
+    waveRight: FloatArray,
+    hasLiveWaveform: Boolean,
     vuL: Float,
     vuR: Float,
     paths: Array<Path>,
@@ -1673,20 +1933,21 @@ private fun DrawScope.drawStudioOscilloscope(
 ) {
     if (w < 60f || h < 50f) return
 
-    // Deep CRT phosphor dark green-black screen
+    // Pure Mini-LED dark room surround + deep CRT green phosphor screen glow in center
+    drawRect(color = Color.Black, size = Size(w, h))
     drawRect(
         brush = Brush.radialGradient(
-            colors = listOf(Color(0xFF071A12), Color(0xFF030B08), Color(0xFF010403)),
+            colors = listOf(Color(0xFF061B12), Color(0xFF020806), Color.Black),
             center = Offset(w * 0.5f, h * 0.5f),
-            radius = maxOf(w, h) * 0.65f
+            radius = maxOf(w, h) * 0.62f
         ),
         size = Size(w, h)
     )
 
-    // Illuminated oscilloscope graticule grid (10x6 divisions)
-    val gridColor = Color(0xFF10B981).copy(alpha = 0.16f)
+    // Illuminated Tektronix CRT graticule grid (10x8 divisions)
+    val gridColor = Color(0xFF10B981).copy(alpha = 0.14f)
     val cols = 10
-    val rows = 6
+    val rows = 8
     for (c in 1 until cols) {
         val x = w * (c.toFloat() / cols)
         drawLine(color = gridColor, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = 1f)
@@ -1694,60 +1955,88 @@ private fun DrawScope.drawStudioOscilloscope(
     for (r in 1 until rows) {
         val y = h * (r.toFloat() / rows)
         drawLine(
-            color = if (r == rows / 2) Color(0xFF10B981).copy(alpha = 0.35f) else gridColor,
+            color = if (r == rows / 2) Color(0xFF10B981).copy(alpha = 0.34f) else gridColor,
             start = Offset(0f, y),
             end = Offset(w, y),
-            strokeWidth = if (r == rows / 2) 1.8f else 1f
+            strokeWidth = if (r == rows / 2) 1.6f else 1f
         )
     }
 
     val normL = ((vuL - AudioMeterBus.VU_MIN_DB) / (AudioMeterBus.VU_MAX_DB - AudioMeterBus.VU_MIN_DB)).coerceIn(0.03f, 1f)
     val normR = ((vuR - AudioMeterBus.VU_MIN_DB) / (AudioMeterBus.VU_MAX_DB - AudioMeterBus.VU_MIN_DB)).coerceIn(0.03f, 1f)
 
-    // Channel L (Upper/Center Phosphor Green trace) & Channel R (Cyan stereo trace)
-    val steps = 110
     val pathL = paths[0].apply { reset() }
     val pathR = paths[1].apply { reset() }
-    val centerY = h * 0.48f
-    val maxAmp = h * 0.30f
+    val centerY = h * 0.50f
+    val maxAmp = h * 0.38f
 
-    for (s in 0..steps) {
-        val pct = s.toFloat() / steps
-        val x = pct * w
-        val bin = (pct * (barCount - 1)).toInt().coerceIn(0, barCount - 1)
-        val spec = smoothLevels[bin]
-        val envelope = sin(pct * PI.toFloat())
+    if (hasLiveWaveform && waveLeft.size >= 16 && waveRight.size >= 16) {
+        val count = minOf(waveLeft.size, waveRight.size)
+        var peakWave = 0.12f
+        for (i in 0 until count) {
+            val a = maxOf(abs(waveLeft[i]), abs(waveRight[i]))
+            if (a > peakWave) peakWave = a
+        }
+        val autoGain = (0.86f / peakWave).coerceIn(1.0f, 3.2f)
+        val dxStep = w / (count - 1).coerceAtLeast(1)
 
-        val waveL = (sin(pct * 18f + t * 9.5f) * 0.6f +
-            sin(pct * 42f - t * 14f) * 0.4f * spec) * normL * envelope
-        val waveR = (cos(pct * 16f - t * 8.8f) * 0.6f +
-            sin(pct * 36f + t * 12.5f) * 0.4f * spec) * normR * envelope
+        var prevXl = 0f
+        var prevYl = centerY - (waveLeft[0] * autoGain).coerceIn(-1f, 1f) * maxAmp
+        var prevXr = 0f
+        var prevYr = centerY - (waveRight[0] * autoGain).coerceIn(-1f, 1f) * maxAmp
+        pathL.moveTo(prevXl, prevYl)
+        pathR.moveTo(prevXr, prevYr)
 
-        val yL = centerY + waveL * maxAmp
-        val yR = centerY + waveR * maxAmp * 0.92f
-        if (s == 0) {
-            pathL.moveTo(x, yL)
-            pathR.moveTo(x, yR)
-        } else {
-            pathL.lineTo(x, yL)
-            pathR.lineTo(x, yR)
+        for (i in 1 until count) {
+            val x = i * dxStep
+            val yL = centerY - (waveLeft[i] * autoGain).coerceIn(-1f, 1f) * maxAmp
+            val yR = centerY - (waveRight[i] * autoGain).coerceIn(-1f, 1f) * maxAmp
+            pathL.quadraticTo(prevXl, prevYl, (prevXl + x) * 0.5f, (prevYl + yL) * 0.5f)
+            pathR.quadraticTo(prevXr, prevYr, (prevXr + x) * 0.5f, (prevYr + yR) * 0.5f)
+            prevXl = x; prevYl = yL
+            prevXr = x; prevYr = yR
+        }
+        pathL.lineTo(w, prevYl)
+        pathR.lineTo(w, prevYr)
+    } else {
+        // Gentle idle electron-beam baseline or harmonic standby trace
+        val steps = 110
+        val idleAmp = if (normL > 0.08f) maxAmp else h * 0.02f
+        for (s in 0..steps) {
+            val pct = s.toFloat() / steps
+            val x = pct * w
+            val envelope = sin(pct * PI.toFloat())
+            val bin = (pct * (barCount - 1)).toInt().coerceIn(0, barCount - 1)
+            val spec = smoothLevels[bin]
+            val yL = centerY + sin(pct * 16f + t * 8f) * (normL * (0.6f + 0.4f * spec)) * idleAmp * envelope
+            val yR = centerY + cos(pct * 14f - t * 7.2f) * (normR * (0.6f + 0.4f * spec)) * idleAmp * envelope
+            if (s == 0) {
+                pathL.moveTo(x, yL)
+                pathR.moveTo(x, yR)
+            } else {
+                pathL.lineTo(x, yL)
+                pathR.lineTo(x, yR)
+            }
         }
     }
 
-    // Phosphor bloom + crisp core traces
-    drawPath(path = pathR, color = Color(0xFF00E5FF).copy(alpha = 0.25f), style = Stroke(width = 8f, cap = StrokeCap.Round))
-    drawPath(path = pathR, color = Color(0xFF00E5FF), style = Stroke(width = 2.6f, cap = StrokeCap.Round))
+    // 3-pass additive CRT phosphor bloom for Channel R (Cyan) and Channel L (Emerald Phosphor)
+    drawPath(path = pathR, color = Color(0xFF00E5FF).copy(alpha = 0.14f), style = Stroke(width = 18f, cap = StrokeCap.Round), blendMode = BlendMode.Plus)
+    drawPath(path = pathR, color = Color(0xFF00E5FF).copy(alpha = 0.44f), style = Stroke(width = 7.5f, cap = StrokeCap.Round), blendMode = BlendMode.Plus)
+    drawPath(path = pathR, color = Color(0xFFD8FCFF), style = Stroke(width = 2.4f, cap = StrokeCap.Round), blendMode = BlendMode.Plus)
 
-    drawPath(path = pathL, color = Color(0xFF00E676).copy(alpha = 0.30f), style = Stroke(width = 9f, cap = StrokeCap.Round))
-    drawPath(path = pathL, color = Color(0xFF4ADE80), style = Stroke(width = 3.0f, cap = StrokeCap.Round))
+    drawPath(path = pathL, color = Color(0xFF00E676).copy(alpha = 0.16f), style = Stroke(width = 20f, cap = StrokeCap.Round), blendMode = BlendMode.Plus)
+    drawPath(path = pathL, color = Color(0xFF00E676).copy(alpha = 0.48f), style = Stroke(width = 8.0f, cap = StrokeCap.Round), blendMode = BlendMode.Plus)
+    drawPath(path = pathL, color = Color(0xFFE0FFE8), style = Stroke(width = 2.6f, cap = StrokeCap.Round), blendMode = BlendMode.Plus)
 
     val nativeCanvas = drawContext.canvas.nativeCanvas
     paints.dbReadoutPaint.apply {
         color = Color(0xFF4ADE80).toArgb()
-        textSize = (h * 0.038f).coerceIn(9f, 16f)
+        textSize = (h * 0.036f).coerceIn(9f, 16f)
     }
-    val scopeInfo = String.format(Locale.US, "CRT DUAL-TRACE OSCILLOSCOPE   •   CH1(L): %+.1f dB   CH2(R): %+.1f dB", vuL, vuR)
-    nativeCanvas.drawText(scopeInfo, w * 0.5f, h * 0.09f, paints.dbReadoutPaint)
+    val srcTag = if (hasLiveWaveform) "REAL-TIME PCM" else "STANDBY"
+    val scopeInfo = String.format(Locale.US, "CRT DUAL-TRACE OSCILLOSCOPE (%s)   •   CH1(L): %+.1f dB   CH2(R): %+.1f dB", srcTag, vuL, vuR)
+    nativeCanvas.drawText(scopeInfo, w * 0.5f, h * 0.08f, paints.dbReadoutPaint)
 }
 
 /**
@@ -1762,490 +2051,393 @@ private fun DrawScope.drawDiscoClubScene(
     w: Float,
     h: Float,
     t: Float,
+    plate: ImageBitmap?,
+    plateRect: PlateRect,
     smoothLevels: FloatArray,
     barCount: Int,
     bassEnergy: Float,
     overallEnergy: Float,
+    vuL: Float,
+    vuR: Float,
     peakL: Float,
     peakR: Float,
     beamPath: Path
 ) {
     if (w < 60f || h < 50f) return
 
-    val minDim = minOf(w, h)
-    val ballCx = w * 0.5f
-    val ballCy = h * 0.36f
-    val ballR = minDim * (0.215f + bassEnergy * 0.025f)
-    val horizonY = h * 0.67f
-    val peakFlash = maxOf(peakL, peakR).coerceIn(0f, 1f)
-
     val cyanBeam = Color(0xFF00F0FF)
     val blueBeam = Color(0xFF2979FF)
     val purpleBeam = Color(0xFFD500F9)
     val magentaBeam = Color(0xFFFF1791)
+    val peakFlash = maxOf(peakL, peakR).coerceIn(0f, 1f)
 
-    // 1. Deep club backdrop with high-lumen ambient glow that floods the room on bass hits
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color(0xFF1A1042),
-                Color(0xFF09061C),
-                Color(0xFF03020A)
-            ),
-            center = Offset(ballCx, ballCy),
-            radius = maxOf(w, h) * 0.78f
-        ),
-        size = Size(w, h)
-    )
+    drawRect(color = Color.Black, size = Size(w, h))
 
-    // Room-illuminating ambient bloom around the mirror ball (brightens the living room walls)
-    val roomFloodAlpha = (0.22f + bassEnergy * 0.42f + peakFlash * 0.25f).coerceIn(0f, 0.85f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                cyanBeam.copy(alpha = roomFloodAlpha * 0.75f),
-                purpleBeam.copy(alpha = roomFloodAlpha * 0.52f),
-                blueBeam.copy(alpha = roomFloodAlpha * 0.25f),
-                Color.Transparent
-            ),
-            center = Offset(ballCx, ballCy),
-            radius = maxOf(w, h) * (0.58f + bassEnergy * 0.16f)
-        ),
-        center = Offset(ballCx, ballCy),
-        radius = maxOf(w, h) * (0.58f + bassEnergy * 0.16f)
-    )
+    if (plate != null) {
+        plateRect.fit16x9(w, h, plate.width.toFloat(), plate.height.toFloat(), cropToFill = true)
+    } else {
+        plateRect.fit16x9(w, h, w, h, cropToFill = false)
+    }
 
-    // 2. Ceiling moving mirror reflection spots (throws light across the top of the TV screen)
-    for (ring in 1..3) {
-        val spotCount = 12 + ring * 4
-        val rx = w * (0.18f + ring * 0.11f)
-        val ry = h * (0.06f + ring * 0.045f)
-        val cyRing = h * (0.05f + ring * 0.055f)
-        for (i in 0 until spotCount) {
-            val ang = (i.toFloat() / spotCount) * (2f * PI.toFloat()) + t * (0.45f - ring * 0.08f)
-            val sx = ballCx + cos(ang) * rx
-            val sy = cyRing + sin(ang) * ry
-            if (sy in 0f..horizonY) {
-                val bandLvl = smoothLevels[(i * 3 + ring) % barCount]
-                val spotColor = when ((i + ring) % 3) {
-                    0 -> cyanBeam
-                    1 -> purpleBeam
-                    else -> blueBeam
-                }
-                val spotAlpha = (0.25f + bandLvl * 0.65f + bassEnergy * 0.2f).coerceIn(0f, 0.95f)
-                drawOval(
-                    color = spotColor.copy(alpha = spotAlpha),
-                    topLeft = Offset(sx - 12f, sy - 4f),
-                    size = Size(24f + bandLvl * 16f, 8f + bandLvl * 6f)
-                )
-            }
+    val pw = plateRect.width
+    val ph = plateRect.height
+    val ballCx = plateRect.px(0.500f)
+    val ballCy = plateRect.py(0.376f)
+    val ballR = pw * 0.109f
+    val horizonY = plateRect.py(0.735f)
+
+    // 1. Photorealistic 16:9 dark-room club stage base plate
+    if (plate != null) {
+        clipRect(left = 0f, top = 0f, right = w, bottom = h) {
+            drawImage(
+                image = plate,
+                dstOffset = IntOffset(plateRect.left.roundToInt(), plateRect.top.roundToInt()),
+                dstSize = IntSize(pw.roundToInt().coerceAtLeast(1), ph.roundToInt().coerceAtLeast(1)),
+                alpha = (0.86f + overallEnergy * 0.14f).coerceIn(0.84f, 1f)
+            )
         }
     }
 
-    // 3. Volumetric laser beams radiating from the mirror ball across the whole screen
-    val rayCount = 24
-    val maxRayLen = maxOf(w, h) * 0.82f
+    // 2. Additive Volumetric Rotating Spotlights radiating behind/around the mirror ball
+    val rayCount = 18
+    val maxRayLen = maxOf(w, h) * 0.85f
     for (i in 0 until rayCount) {
-        val bandIdx = (i * 2) % barCount
+        val bandIdx = (i * 3) % barCount
         val lvl = smoothLevels[bandIdx]
-        val baseAngle = (i.toFloat() / rayCount) * (2f * PI.toFloat()) + t * 0.28f
+        val baseAngle = (i.toFloat() / rayCount) * (2f * PI.toFloat()) + t * 0.30f
         val beamColor = when (i % 4) {
             0 -> cyanBeam
             1 -> blueBeam
             2 -> purpleBeam
             else -> magentaBeam
         }
-        val rayLen = maxRayLen * (0.55f + lvl * 0.55f + bassEnergy * 0.20f)
-        val spreadRad = 0.025f + lvl * 0.038f + bassEnergy * 0.018f
+        val rayLen = maxRayLen * (0.48f + lvl * 0.52f + bassEnergy * 0.22f)
+        val spreadRad = 0.022f + lvl * 0.036f + bassEnergy * 0.015f
         val a1 = baseAngle - spreadRad
         val a2 = baseAngle + spreadRad
 
-        val startR = ballR * 0.72f
+        val startR = ballR * 0.78f
         val sx = ballCx + cos(baseAngle) * startR
         val sy = ballCy + sin(baseAngle) * startR
-        val ex1 = ballCx + cos(a1) * rayLen
-        val ey1 = ballCy + sin(a1) * rayLen
-        val ex2 = ballCx + cos(a2) * rayLen
-        val ey2 = ballCy + sin(a2) * rayLen
-
         beamPath.reset()
         beamPath.moveTo(sx, sy)
-        beamPath.lineTo(ex1, ey1)
-        beamPath.lineTo(ex2, ey2)
+        beamPath.lineTo(ballCx + cos(a1) * rayLen, ballCy + sin(a1) * rayLen)
+        beamPath.lineTo(ballCx + cos(a2) * rayLen, ballCy + sin(a2) * rayLen)
         beamPath.close()
 
-        val beamAlpha = (0.14f + lvl * 0.44f + bassEnergy * 0.18f).coerceIn(0f, 0.75f)
+        val beamAlpha = (0.04f + lvl * 0.28f + bassEnergy * 0.14f + peakFlash * 0.08f).coerceIn(0f, 0.44f)
         drawPath(
             path = beamPath,
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = beamAlpha * 0.85f),
+                    Color.White.copy(alpha = beamAlpha * 0.65f),
                     beamColor.copy(alpha = beamAlpha),
                     Color.Transparent
                 ),
                 center = Offset(ballCx, ballCy),
                 radius = rayLen
-            )
-        )
-    }
-
-    // 4. Glossy 3D Perspective Dancefloor with music-reactive illuminated tiles & reflections
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF0A061E),
-                Color(0xFF140B36),
-                Color(0xFF070416)
             ),
-            startY = horizonY,
-            endY = h
-        ),
-        topLeft = Offset(0f, horizonY),
-        size = Size(w, h - horizonY)
-    )
-
-    val floorRows = 7
-    val floorCols = 14
-    for (r in 0 until floorRows) {
-        val r0 = r.toFloat() / floorRows
-        val r1 = (r + 1).toFloat() / floorRows
-        // Perspective depth curve
-        val y0 = horizonY + (r0 * r0) * (h - horizonY)
-        val y1 = horizonY + (r1 * r1) * (h - horizonY)
-        val rowH = (y1 - y0).coerceAtLeast(2f)
-        val spread0 = 0.45f + r0 * 0.75f
-
-        for (c in 0 until floorCols) {
-            val normX = (c.toFloat() / floorCols - 0.5f) * 2f
-            val tileCx = ballCx + normX * (w * 0.55f * spread0)
-            val tileW = (w / floorCols) * spread0 * 0.72f
-            val bandIdx = ((r * floorCols + c) * 2) % barCount
-            val lvl = smoothLevels[bandIdx]
-            val pulse = sin(t * 3.2f + r * 0.7f + c * 0.5f) * 0.5f + 0.5f
-            val tileIntensity = (lvl * 0.75f + pulse * 0.25f + bassEnergy * 0.35f).coerceIn(0f, 1f)
-
-            val tileColor = when ((r + c) % 4) {
-                0 -> cyanBeam
-                1 -> purpleBeam
-                2 -> blueBeam
-                else -> magentaBeam
-            }
-
-            if (tileIntensity > 0.18f) {
-                drawRoundRect(
-                    color = tileColor.copy(alpha = (tileIntensity * 0.62f).coerceIn(0f, 0.85f)),
-                    topLeft = Offset(tileCx - tileW * 0.5f, y0 + rowH * 0.12f),
-                    size = Size(tileW, rowH * 0.76f),
-                    cornerRadius = CornerRadius(4f, 4f)
-                )
-                if (tileIntensity > 0.52f) {
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = (tileIntensity - 0.35f).coerceIn(0f, 0.65f)),
-                        topLeft = Offset(tileCx - tileW * 0.28f, y0 + rowH * 0.26f),
-                        size = Size(tileW * 0.56f, rowH * 0.48f),
-                        cornerRadius = CornerRadius(3f, 3f)
-                    )
-                }
-            }
-        }
-        drawLine(
-            color = cyanBeam.copy(alpha = 0.14f + r0 * 0.12f),
-            start = Offset(0f, y0),
-            end = Offset(w, y0),
-            strokeWidth = 1f
+            blendMode = BlendMode.Plus
         )
     }
 
-    // 5. Atmospheric club fog / smoke drifting above the dancefloor & speakers
-    for (p in 0 until 9) {
-        val drift = ((t * 0.045f + p * 0.13f) % 1.2f) - 0.1f
-        val puffX = w * drift
-        val puffY = horizonY - h * 0.03f + sin(t * 0.7f + p) * (h * 0.03f)
-        val puffR = w * (0.14f + (p % 3) * 0.05f)
+    // 3. Ceiling & glossy floor drifting mirror bokeh reflections
+    for (i in 0 until 14) {
+        val bandLvl = smoothLevels[(i * 4) % barCount]
+        val phase = t * 0.36f + i * 0.45f
+        val spotColor = when (i % 4) {
+            0 -> cyanBeam
+            1 -> purpleBeam
+            2 -> blueBeam
+            else -> magentaBeam
+        }
+        val cAng = (i.toFloat() / 14f) * (2f * PI.toFloat()) + phase * 0.45f
+        val cxSpot = ballCx + cos(cAng) * (pw * (0.16f + (i % 3) * 0.09f))
+        val cySpot = plateRect.py(0.06f + (i % 4) * 0.045f) + sin(cAng) * (ph * 0.03f)
+        if (bandLvl > 0.14f) {
+            val spotAlpha = (bandLvl * 0.42f + bassEnergy * 0.14f).coerceIn(0f, 0.58f)
+            drawOval(
+                color = spotColor.copy(alpha = spotAlpha),
+                topLeft = Offset(cxSpot - pw * 0.012f, cySpot - ph * 0.006f),
+                size = Size(pw * (0.024f + bandLvl * 0.014f), ph * 0.012f),
+                blendMode = BlendMode.Plus
+            )
+        }
+
+        // Glossy floor reflection glint matching tile perspective
+        val floorNormX = sin(phase * 0.4f + i * 0.9f)
+        val fx = ballCx + floorNormX * (pw * 0.36f)
+        val fy = plateRect.py(0.76f + ((i * 3) % 7) * 0.028f)
+        if (bandLvl > 0.18f || bassEnergy > 0.25f) {
+            val fAlpha = (bandLvl * 0.34f + bassEnergy * 0.18f).coerceIn(0f, 0.52f)
+            drawOval(
+                color = spotColor.copy(alpha = fAlpha),
+                topLeft = Offset(fx - pw * 0.018f, fy - ph * 0.008f),
+                size = Size(pw * 0.036f, ph * 0.018f),
+                blendMode = BlendMode.Plus
+            )
+        }
+    }
+
+    // 4. Drifting purple/cyan low club stage fog shimmer
+    for (p in 0 until 6) {
+        val drift = ((t * 0.038f + p * 0.17f) % 1.15f) - 0.08f
+        val puffX = plateRect.left + pw * drift
+        val puffY = horizonY - ph * 0.045f + sin(t * 0.65f + p) * (ph * 0.018f)
+        val puffR = pw * (0.11f + (p % 2) * 0.04f)
         val fogColor = if (p % 2 == 0) purpleBeam else cyanBeam
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    fogColor.copy(alpha = (0.14f + bassEnergy * 0.18f).coerceIn(0f, 0.36f)),
-                    blueBeam.copy(alpha = 0.07f),
+                    fogColor.copy(alpha = (0.06f + bassEnergy * 0.16f).coerceIn(0f, 0.24f)),
                     Color.Transparent
                 ),
                 center = Offset(puffX, puffY),
                 radius = puffR
             ),
             center = Offset(puffX, puffY),
-            radius = puffR
+            radius = puffR,
+            blendMode = BlendMode.Plus
         )
     }
 
-    // 6. Left & Right 3-Way Club Speaker Towers with bass-pumping woofer cones & vertical LED bars
-    val spkW = (w * 0.125f).coerceIn(48f, 180f)
-    val spkH = (h * 0.48f).coerceIn(90f, 440f)
-    val spkTopY = horizonY - spkH * 0.78f
-    drawClubSpeakerTower(
-        x = w * 0.055f,
-        y = spkTopY,
-        spkW = spkW,
-        spkH = spkH,
-        bassEnergy = bassEnergy,
-        highEnergy = smoothLevels[(barCount * 3) / 4],
+    // 5. Left & Right Photorealistic Speaker Cone Bass Pulses + Real-PCM 24-LED Columns
+    val normL = ((vuL - AudioMeterBus.VU_MIN_DB) / (AudioMeterBus.VU_MAX_DB - AudioMeterBus.VU_MIN_DB)).coerceIn(0f, 1f)
+    val normR = ((vuR - AudioMeterBus.VU_MIN_DB) / (AudioMeterBus.VU_MAX_DB - AudioMeterBus.VU_MIN_DB)).coerceIn(0f, 1f)
+    val highEnergy = smoothLevels[(barCount * 3) / 4]
+    drawDiscoSpeakerOverlay(
+        plateRect = plateRect,
         isLeft = true,
-        cyanColor = cyanBeam,
-        purpleColor = purpleBeam
-    )
-    drawClubSpeakerTower(
-        x = w - w * 0.055f - spkW,
-        y = spkTopY,
-        spkW = spkW,
-        spkH = spkH,
+        vuNorm = normL,
         bassEnergy = bassEnergy,
-        highEnergy = smoothLevels[(barCount * 3) / 4],
+        highEnergy = highEnergy,
+        peakFlash = peakL,
+        primaryGlow = cyanBeam,
+        accentGlow = blueBeam
+    )
+    drawDiscoSpeakerOverlay(
+        plateRect = plateRect,
         isLeft = false,
-        cyanColor = cyanBeam,
-        purpleColor = purpleBeam
+        vuNorm = normR,
+        bassEnergy = bassEnergy,
+        highEnergy = highEnergy,
+        peakFlash = peakR,
+        primaryGlow = magentaBeam,
+        accentGlow = purpleBeam
     )
 
-    // 7. Chrome suspension chain holding the disco ball
-    val chainLinks = 7
-    val chainTopY = 0f
-    val chainBotY = ballCy - ballR
-    if (chainBotY > 4f) {
-        val linkStep = (chainBotY - chainTopY) / chainLinks
-        for (l in 0 until chainLinks) {
-            val ly = chainTopY + l * linkStep
-            drawRoundRect(
-                color = Color(0xFFD0D8E8),
-                topLeft = Offset(ballCx - 4f, ly),
-                size = Size(8f, linkStep * 0.82f),
-                cornerRadius = CornerRadius(4f, 4f),
-                style = Stroke(width = 2.2f)
-            )
-        }
-    }
+    // 6. Rotating 3D Mirror Ball Specular Shimmer Facets + 4-Point Anamorphic Star Lens Flares
+    val latRows = 10
+    val lonCols = 20
+    val rotPhase = t * 0.72f
+    clipRect(
+        left = ballCx - ballR,
+        top = ballCy - ballR,
+        right = ballCx + ballR,
+        bottom = ballCy + ballR
+    ) {
+        for (latIdx in 1 until latRows) {
+            val latRad = ((latIdx.toFloat() / latRows) - 0.5f) * PI.toFloat() * 0.88f
+            val yRel = sin(latRad)
+            val ringR = cos(latRad)
+            val rowY = ballCy + yRel * ballR
+            val facetH = (ballR * 1.75f / latRows) * cos(latRad * 0.6f).coerceAtLeast(0.35f)
 
-    // 8. 3D Rotating Faceted Mirror Disco Ball in the center
-    // Base sphere shadow & metallic core
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color(0xFF384878),
-                Color(0xFF171D38),
-                Color(0xFF080A16)
-            ),
-            center = Offset(ballCx - ballR * 0.22f, ballCy - ballR * 0.22f),
-            radius = ballR * 1.15f
-        ),
-        center = Offset(ballCx, ballCy),
-        radius = ballR
-    )
-
-    val latRows = 13
-    val lonCols = 26
-    val rotPhase = t * 0.65f // smooth continuous rotation
-
-    for (latIdx in 0 until latRows) {
-        val v0 = (latIdx.toFloat() / latRows) - 0.5f
-        val latRad = v0 * PI.toFloat() * 0.90f
-        val yRel = sin(latRad)
-        val ringR = cos(latRad)
-        val facetH = (ballR * 2f / latRows) * cos(latRad * 0.65f).coerceAtLeast(0.35f)
-        val rowY = ballCy + yRel * ballR
-
-        for (lonIdx in 0 until lonCols) {
-            val lonAngle = (lonIdx.toFloat() / lonCols) * (2f * PI.toFloat()) + rotPhase
-            val zRel = cos(lonAngle)
-            if (zRel > -0.05f) { // Front-facing hemisphere facets
-                val xRel = sin(lonAngle) * ringR
-                val facetX = ballCx + xRel * ballR
-                val facetW = ((ballR * 2.1f / lonCols) * ringR * (0.45f + zRel * 0.65f)).coerceAtLeast(2.5f)
-
-                val bandIdx = ((latIdx * 5 + lonIdx * 3) % barCount)
-                val bandLvl = smoothLevels[bandIdx]
-
-                // Specular glints as facets catch the cyan, blue, and magenta club spotlights
-                val sparkleAngle = sin(lonAngle * 3f + latRad * 2f - t * 2.2f)
-                val isSparkle = sparkleAngle > 0.72f
-                val facetColor = when {
-                    isSparkle -> Color.White
-                    (latIdx + lonIdx) % 4 == 0 -> cyanBeam
-                    (latIdx + lonIdx) % 4 == 1 -> Color(0xFF82B1FF)
-                    (latIdx + lonIdx) % 4 == 2 -> purpleBeam
-                    else -> Color(0xFF3B4D7A)
+            for (lonIdx in 0 until lonCols) {
+                val lonAngle = (lonIdx.toFloat() / lonCols) * (2f * PI.toFloat()) + rotPhase
+                val zRel = cos(lonAngle)
+                if (zRel > 0.22f) {
+                    val xRel = sin(lonAngle) * ringR
+                    val sparkle = sin(lonAngle * 3f + latRad * 2f - t * 2.5f)
+                    if (sparkle > 0.58f) {
+                        val bandLvl = smoothLevels[(latIdx * 5 + lonIdx * 2) % barCount]
+                        val facetX = ballCx + xRel * ballR
+                        val facetW = (ballR * 1.85f / lonCols) * ringR * zRel
+                        val facetColor = if (xRel < 0f) cyanBeam else magentaBeam
+                        val alpha = ((sparkle - 0.58f) * 1.4f + bandLvl * 0.45f).coerceIn(0f, 0.75f)
+                        drawRoundRect(
+                            color = facetColor.copy(alpha = alpha),
+                            topLeft = Offset(facetX - facetW * 0.45f, rowY - facetH * 0.42f),
+                            size = Size(facetW * 0.90f, facetH * 0.84f),
+                            cornerRadius = CornerRadius(1.5f, 1.5f),
+                            blendMode = BlendMode.Plus
+                        )
+                    }
                 }
-
-                val brightness = (0.35f + zRel * 0.45f + bandLvl * 0.45f + (if (isSparkle) 0.4f else 0f))
-                    .coerceIn(0.2f, 1f)
-
-                drawRoundRect(
-                    color = facetColor.copy(alpha = brightness),
-                    topLeft = Offset(facetX - facetW * 0.46f, rowY - facetH * 0.44f),
-                    size = Size(facetW * 0.92f, facetH * 0.88f),
-                    cornerRadius = CornerRadius(1.5f, 1.5f)
-                )
             }
         }
     }
 
-    // Bright star-glare hotspots on the mirror ball surface that pulse with the bass
-    val hotspotOffsets = listOf(
-        Offset(ballCx - ballR * 0.56f, ballCy - ballR * 0.32f) to cyanBeam,
-        Offset(ballCx + ballR * 0.62f, ballCy - ballR * 0.22f) to magentaBeam,
-        Offset(ballCx - ballR * 0.64f, ballCy + ballR * 0.16f) to cyanBeam,
-        Offset(ballCx + ballR * 0.52f, ballCy + ballR * 0.46f) to purpleBeam
-    )
-    for ((pos, flareColor) in hotspotOffsets) {
-        val flareR = ballR * (0.24f + bassEnergy * 0.18f + peakFlash * 0.12f)
+    // 4-point optical star flares spinning along mirror ball horizon rim
+    for (f in 0 until 4) {
+        val ang = f * (PI.toFloat() * 0.5f) + t * 0.32f + 0.45f
+        val rRim = ballR * 0.92f
+        val fx = ballCx + cos(ang) * rRim
+        val fy = ballCy + sin(ang) * rRim * 0.72f
+        val flareColor = if (fx < ballCx) cyanBeam else magentaBeam
+        val intensity = (0.35f + bassEnergy * 0.45f + peakFlash * 0.25f).coerceIn(0.25f, 1f)
+        val flareR = ballR * (0.20f + intensity * 0.16f)
+
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = (0.75f + bassEnergy * 0.25f).coerceIn(0f, 1f)),
-                    flareColor.copy(alpha = 0.55f + bassEnergy * 0.30f),
+                    Color.White.copy(alpha = 0.65f * intensity),
+                    flareColor.copy(alpha = 0.35f * intensity),
                     Color.Transparent
                 ),
-                center = pos,
+                center = Offset(fx, fy),
                 radius = flareR
             ),
-            center = pos,
-            radius = flareR
+            center = Offset(fx, fy),
+            radius = flareR,
+            blendMode = BlendMode.Plus
         )
-        // 4-point star flare cross
-        val crossLen = flareR * 1.15f
+        val crossLen = flareR * 0.95f
         drawLine(
-            color = Color.White.copy(alpha = 0.82f),
-            start = Offset(pos.x - crossLen, pos.y),
-            end = Offset(pos.x + crossLen, pos.y),
-            strokeWidth = 2.2f,
-            cap = StrokeCap.Round
+            color = Color.White.copy(alpha = 0.72f * intensity),
+            start = Offset(fx - crossLen, fy),
+            end = Offset(fx + crossLen, fy),
+            strokeWidth = 2.0f,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Plus
         )
         drawLine(
-            color = Color.White.copy(alpha = 0.82f),
-            start = Offset(pos.x, pos.y - crossLen),
-            end = Offset(pos.x, pos.y + crossLen),
-            strokeWidth = 2.2f,
-            cap = StrokeCap.Round
+            color = Color.White.copy(alpha = 0.72f * intensity),
+            start = Offset(fx, fy - crossLen),
+            end = Offset(fx, fy + crossLen),
+            strokeWidth = 2.0f,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Plus
         )
     }
 
-    // 9. Room-Illuminating Edge Floodlights (throws bright cyan/magenta light onto living room walls in the dark!)
-    val wallThrowAlpha = (0.14f + bassEnergy * 0.38f + overallEnergy * 0.18f + peakFlash * 0.22f).coerceIn(0f, 0.78f)
-    val borderGlowW = w * 0.11f
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(cyanBeam.copy(alpha = wallThrowAlpha), Color.Transparent),
-            startX = 0f,
-            endX = borderGlowW
-        ),
-        topLeft = Offset(0f, 0f),
-        size = Size(borderGlowW, h)
-    )
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(Color.Transparent, purpleBeam.copy(alpha = wallThrowAlpha)),
-            startX = w - borderGlowW,
-            endX = w
-        ),
-        topLeft = Offset(w - borderGlowW, 0f),
-        size = Size(borderGlowW, h)
-    )
+    // 7. Ambient Room Edge Floodlight on bass hits (casts soft club light onto wall while staying #000000 at rest)
+    val wallAlpha = (bassEnergy * 0.28f + peakFlash * 0.18f).coerceIn(0f, 0.46f)
+    if (wallAlpha > 0.02f) {
+        val sideGlowW = w * 0.09f
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(cyanBeam.copy(alpha = wallAlpha), Color.Transparent),
+                startX = 0f,
+                endX = sideGlowW
+            ),
+            topLeft = Offset(0f, 0f),
+            size = Size(sideGlowW, h),
+            blendMode = BlendMode.Plus
+        )
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, magentaBeam.copy(alpha = wallAlpha)),
+                startX = w - sideGlowW,
+                endX = w
+            ),
+            topLeft = Offset(w - sideGlowW, 0f),
+            size = Size(sideGlowW, h),
+            blendMode = BlendMode.Plus
+        )
+    }
 }
 
 /**
- * Draws a 3-way club speaker tower with vertical neon LED strips and bass-pumping woofer cones.
+ * Anchors pulsing subwoofer/midrange/tweeter rings and a 24-segment stereo LED column
+ * symmetrically onto the speaker towers inside viz_disco_club_stage.webp.
  */
-private fun DrawScope.drawClubSpeakerTower(
-    x: Float,
-    y: Float,
-    spkW: Float,
-    spkH: Float,
+private fun DrawScope.drawDiscoSpeakerOverlay(
+    plateRect: PlateRect,
+    isLeft: Boolean,
+    vuNorm: Float,
     bassEnergy: Float,
     highEnergy: Float,
-    isLeft: Boolean,
-    cyanColor: Color,
-    purpleColor: Color
+    peakFlash: Float,
+    primaryGlow: Color,
+    accentGlow: Color
 ) {
-    // Outer vertical neon LED light strip beside the speaker (matches the reference club photo)
-    val outerStripX = if (isLeft) (x - spkW * 0.22f).coerceAtLeast(4f) else (x + spkW * 1.16f).coerceAtMost(size.width - 10f)
-    val stripColor = if (isLeft) cyanColor else purpleColor
-    val stripTopY = y - spkH * 0.14f
-    val stripH = spkH * 1.12f
+    val pw = plateRect.width
+    val ledX = plateRect.px(if (isLeft) 0.1415f else 0.8585f)
+    val ledTopY = plateRect.py(0.305f)
+    val ledBotY = plateRect.py(0.638f)
+    val ledH = (ledBotY - ledTopY).coerceAtLeast(24f)
+    val segCount = 24
+    val segStep = ledH / segCount
+    val segH = (segStep * 0.68f).coerceAtLeast(2f)
+    val ledW = (pw * 0.0052f).coerceIn(3f, 8f)
+    val litSegs = ((vuNorm * 0.75f + bassEnergy * 0.35f) * segCount).toInt().coerceIn(2, segCount)
 
-    // LED strip glow aura
-    drawRoundRect(
-        color = stripColor.copy(alpha = (0.28f + bassEnergy * 0.40f).coerceIn(0f, 0.85f)),
-        topLeft = Offset(outerStripX - 6f, stripTopY),
-        size = Size(16f, stripH),
-        cornerRadius = CornerRadius(8f, 8f)
-    )
-    val ledDots = 24
-    val dotStep = stripH / ledDots
-    for (d in 0 until ledDots) {
-        val dy = stripTopY + d * dotStep
-        drawRoundRect(
-            color = Color.White.copy(alpha = (0.72f + bassEnergy * 0.28f).coerceIn(0f, 1f)),
-            topLeft = Offset(outerStripX, dy),
-            size = Size(5f, (dotStep * 0.65f).coerceAtLeast(2f)),
-            cornerRadius = CornerRadius(2f, 2f)
+    // Dim unlit upper segments & brightly glow live PCM stereo LED column bottom-to-top
+    for (s in 0 until segCount) {
+        val y = ledBotY - (s + 1) * segStep + (segStep - segH) * 0.5f
+        val isLit = s < litSegs || (s == segCount - 1 && peakFlash > 0.25f)
+        val dotColor = if (s >= 19) Color(0xFFFFFFFF) else primaryGlow
+        if (isLit) {
+            drawRoundRect(
+                color = primaryGlow.copy(alpha = 0.35f),
+                topLeft = Offset(ledX - ledW * 1.1f, y - 1.5f),
+                size = Size(ledW * 2.2f, segH + 3f),
+                cornerRadius = CornerRadius(3f, 3f),
+                blendMode = BlendMode.Plus
+            )
+            drawRoundRect(
+                color = dotColor.copy(alpha = 0.92f),
+                topLeft = Offset(ledX - ledW * 0.5f, y),
+                size = Size(ledW, segH),
+                cornerRadius = CornerRadius(2f, 2f),
+                blendMode = BlendMode.Plus
+            )
+        } else {
+            // Mask out baked-in upper LED segments on the base plate so columns bounce dynamically
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.84f),
+                topLeft = Offset(ledX - ledW * 1.4f, y - 1f),
+                size = Size(ledW * 2.8f, segH + 2f),
+                cornerRadius = CornerRadius(3f, 3f)
+            )
+        }
+    }
+
+    // Calibrated speaker cone coordinates: Top Tweeter, Midrange, Bottom Subwoofer
+    val drivers = if (isLeft) {
+        Triple(
+            Offset(plateRect.px(0.214f), plateRect.py(0.403f)) to pw * 0.023f,
+            Offset(plateRect.px(0.215f), plateRect.py(0.526f)) to pw * 0.029f,
+            Offset(plateRect.px(0.217f), plateRect.py(0.651f)) to pw * 0.034f
+        )
+    } else {
+        Triple(
+            Offset(plateRect.px(0.786f), plateRect.py(0.403f)) to pw * 0.023f,
+            Offset(plateRect.px(0.785f), plateRect.py(0.526f)) to pw * 0.029f,
+            Offset(plateRect.px(0.783f), plateRect.py(0.651f)) to pw * 0.034f
         )
     }
 
-    // Speaker cabinet body
-    drawRoundRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(Color(0xFF1B1F30), Color(0xFF0E101A), Color(0xFF07080E)),
-            startX = x,
-            endX = x + spkW
-        ),
-        topLeft = Offset(x, y),
-        size = Size(spkW, spkH),
-        cornerRadius = CornerRadius(10f, 10f)
-    )
-    drawRoundRect(
-        color = stripColor.copy(alpha = 0.42f + bassEnergy * 0.35f),
-        topLeft = Offset(x, y),
-        size = Size(spkW, spkH),
-        cornerRadius = CornerRadius(10f, 10f),
-        style = Stroke(width = 1.8f)
+    val driverList = listOf(
+        Triple(drivers.first.first, drivers.first.second, highEnergy),
+        Triple(drivers.second.first, drivers.second.second, bassEnergy * 0.85f),
+        Triple(drivers.third.first, drivers.third.second, bassEnergy)
     )
 
-    // 3 Speaker Drivers: Top Tweeter, Mid Woofer, Bottom Sub-Woofer (cones pump dynamically with bassEnergy!)
-    val cx = x + spkW * 0.5f
-    val driverCentersY = listOf(
-        y + spkH * 0.19f to spkW * (0.26f + highEnergy * 0.05f),
-        y + spkH * 0.47f to spkW * (0.33f + bassEnergy * 0.07f),
-        y + spkH * 0.77f to spkW * (0.38f + bassEnergy * 0.10f)
-    )
-
-    driverCentersY.forEachIndexed { idx, (cy, driverR) ->
-        val rimColor = if (idx == 0) cyanColor else purpleColor
-        // Glowing neon driver ring
+    driverList.forEachIndexed { idx, (center, baseR, energy) ->
+        val pulseR = baseR * (1f + energy * (if (idx == 2) 0.14f else 0.08f))
+        val ringColor = if (idx == 0) accentGlow else primaryGlow
+        val ringAlpha = (0.18f + energy * 0.62f + peakFlash * 0.16f).coerceIn(0f, 0.88f)
         drawCircle(
-            color = rimColor.copy(alpha = (0.55f + bassEnergy * 0.45f).coerceIn(0f, 1f)),
-            center = Offset(cx, cy),
-            radius = driverR,
-            style = Stroke(width = 2.8f + bassEnergy * 2.2f)
+            color = ringColor.copy(alpha = ringAlpha),
+            center = center,
+            radius = pulseR,
+            style = Stroke(width = (pw * 0.0022f).coerceIn(1.8f, 5f) + energy * 2.5f),
+            blendMode = BlendMode.Plus
         )
-        // Dark speaker cone
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF282D42), Color(0xFF0B0D16)),
-                center = Offset(cx, cy),
-                radius = driverR * 0.92f
-            ),
-            center = Offset(cx, cy),
-            radius = driverR * 0.92f
-        )
-        // Center dust cap
-        drawCircle(
-            color = Color(0xFF181C2B),
-            center = Offset(cx, cy),
-            radius = driverR * 0.34f
-        )
-        drawCircle(
-            color = rimColor.copy(alpha = 0.38f + bassEnergy * 0.4f),
-            center = Offset(cx, cy),
-            radius = driverR * 0.34f,
-            style = Stroke(width = 1.2f)
-        )
+        if (energy > 0.22f) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(ringColor.copy(alpha = energy * 0.22f), Color.Transparent),
+                    center = center,
+                    radius = pulseR * 1.15f
+                ),
+                center = center,
+                radius = pulseR * 1.15f,
+                blendMode = BlendMode.Plus
+            )
+        }
     }
 }
 
@@ -2291,7 +2483,7 @@ fun TvNowPlayingVisualizerStage(
                     .fillMaxWidth()
                     .shadow(24.dp, RoundedCornerShape(22.dp), ambientColor = accentColor, spotColor = accentColor)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xFF0E1015))
+                    .background(Color.Black)
                     .border(1.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2441,7 +2633,7 @@ fun TvNowPlayingVisualizerStage(
                     .height(250.dp)
                     .shadow(24.dp, RoundedCornerShape(22.dp), ambientColor = accentColor, spotColor = accentColor)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xFF08090E))
+                    .background(Color.Black)
                     .border(1.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
             ) {
                 TvAudioVisualizerCanvas(
@@ -2723,9 +2915,9 @@ fun TvFullscreenVisualizerOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF05060A))
+            .background(Color.Black)
     ) {
-        // When in Tesla VU mode with HUD visible, reserve clean center window so top bar & bottom HUD never cover the dials!
+        // When in analog deck mode with HUD visible, reserve clean center window so top bar & bottom HUD never cover the dials!
         val canvasPaddingModifier = if (isTeslaMode && showHud) {
             Modifier
                 .fillMaxSize()
@@ -2746,17 +2938,17 @@ fun TvFullscreenVisualizerOverlay(
             modifier = canvasPaddingModifier
         )
 
-        if (!isTeslaMode) {
+        if (!isTeslaMode && showHud) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.65f),
+                                Color.Black.copy(alpha = 0.55f),
                                 Color.Transparent,
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.85f)
+                                Color.Black.copy(alpha = 0.80f)
                             )
                         )
                     )
@@ -2824,11 +3016,14 @@ fun TvFullscreenVisualizerOverlay(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val pillBgAlpha = if (showHud) 0.65f else 0.24f
+                val pillBorderAlpha = if (showHud) 0.22f else 0.12f
+                val pillContentAlpha = if (showHud) 1f else 0.45f
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = pillBgAlpha))
+                        .border(1.dp, Color.White.copy(alpha = pillBorderAlpha), RoundedCornerShape(50))
                         .clickable { showHud = !showHud }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2837,7 +3032,7 @@ fun TvFullscreenVisualizerOverlay(
                     Icon(
                         imageVector = if (showHud) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                         contentDescription = null,
-                        tint = SecondaryFixed,
+                        tint = SecondaryFixed.copy(alpha = pillContentAlpha),
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -2846,7 +3041,7 @@ fun TvFullscreenVisualizerOverlay(
                         } else {
                             s.t("Zobraziť info", "Show Info", "Info anzeigen", "Zobrazit info")
                         },
-                        color = Color.White,
+                        color = Color.White.copy(alpha = pillContentAlpha),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -2855,8 +3050,11 @@ fun TvFullscreenVisualizerOverlay(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(SurfaceContainerHigh.copy(alpha = 0.9f))
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                        .background(
+                            if (showHud) SurfaceContainerHigh.copy(alpha = 0.9f)
+                            else Color.Black.copy(alpha = pillBgAlpha)
+                        )
+                        .border(1.dp, Color.White.copy(alpha = if (showHud) 0.28f else pillBorderAlpha), RoundedCornerShape(50))
                         .clickable { onCloseFullscreen() }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2865,12 +3063,12 @@ fun TvFullscreenVisualizerOverlay(
                     Icon(
                         imageVector = Icons.Default.FullscreenExit,
                         contentDescription = s.t("Ukončiť celú obrazovku", "Exit Fullscreen", "Vollbild beenden", "Ukončit celou obrazovku"),
-                        tint = Color.White,
+                        tint = Color.White.copy(alpha = pillContentAlpha),
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = s.t("Späť na prehrávač", "Back to Player", "Zurück zum Player", "Zpět na přehrávač"),
-                        color = Color.White,
+                        color = Color.White.copy(alpha = pillContentAlpha),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
