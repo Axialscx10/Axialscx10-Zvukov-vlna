@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.soundwave.nctrn"
     minSdk = 24
     targetSdk = 36
-    versionCode = 34
-    versionName = "34.0"
+    versionCode = 36
+    versionName = "36.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -45,8 +45,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro"
@@ -136,8 +136,4 @@ tasks.register<Copy>("exportDebugApk") {
     val dst = file("${rootDir}/store-assets/$apkName")
     println("AFTER COPY DST exists=${dst.exists()} size=${dst.length()} path=${dst.absolutePath}")
   }
-}
-
-afterEvaluate {
-  tasks.findByName("assembleDebug")?.finalizedBy("exportDebugApk")
 }

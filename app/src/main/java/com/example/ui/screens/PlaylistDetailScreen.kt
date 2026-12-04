@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AlbumItem
+import com.example.data.LocalAppStrings
 import com.example.data.TrackItem
 import com.example.data.formatTrackSubtitle
 import com.example.ui.SoundWaveUiState
@@ -110,6 +111,7 @@ fun PlaylistDetailScreen(
     onAlbumClick: (AlbumItem) -> Unit = {},
     onArtistClick: (TrackItem) -> Unit = {}
 ) {
+    val s = LocalAppStrings.current
     val detail = uiState.detail
     if (detail == null) {
         Box(
@@ -118,7 +120,11 @@ fun PlaylistDetailScreen(
                 .background(Surface),
             contentAlignment = Alignment.Center
         ) {
-            Text(text = "Nič na zobrazenie", color = OnSurfaceVariant, fontSize = 14.sp)
+            Text(
+                text = s.t("Nič na zobrazenie", "Nothing to display", "Nichts anzuzeigen", "Nic k zobrazení"),
+                color = OnSurfaceVariant,
+                fontSize = 14.sp
+            )
         }
         return
     }
@@ -334,10 +340,30 @@ fun PlaylistDetailScreen(
     }
 
     val albumsSectionTitle = when {
-        detail.title.contains("Soundtrack", ignoreCase = true) -> "Z čoho to je (Filmy / Hry / Albumy)"
-        detail.kind == "Žáner" -> "Albumy a diela v žánri"
-        detail.kind == "Interpret" -> "Albumy interpreta"
-        else -> "Albumy vo výbere"
+        detail.title.contains("Soundtrack", ignoreCase = true) -> s.t(
+            "Z čoho to je (Filmy / Hry / Albumy)",
+            "Soundtracks (Movies / Games / Albums)",
+            "Soundtracks (Filme / Spiele / Alben)",
+            "Z čeho to je (Filmy / Hry / Alba)"
+        )
+        detail.kind == "Žáner" -> s.t(
+            "Albumy a diela v žánri",
+            "Albums in this genre",
+            "Alben in diesem Genre",
+            "Alba a díla v žánru"
+        )
+        detail.kind == "Interpret" -> s.t(
+            "Albumy interpreta",
+            "Artist albums",
+            "Alben des Künstlers",
+            "Alba interpreta"
+        )
+        else -> s.t(
+            "Albumy vo výbere",
+            "Albums in selection",
+            "Alben in der Auswahl",
+            "Alba ve výběru"
+        )
     }
 
     LazyColumn(
@@ -367,7 +393,7 @@ fun PlaylistDetailScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = detail.kind.uppercase(),
+                        text = s.localizeKind(detail.kind).uppercase(),
                         color = Secondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -489,7 +515,7 @@ fun PlaylistDetailScreen(
                         if (canOpenAlbumArtist) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Otvoriť interpreta",
+                                contentDescription = s.t("Otvoriť interpreta", "Open artist", "Künstler öffnen", "Otevřít interpreta"),
                                 tint = SecondaryFixed,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -599,7 +625,11 @@ fun PlaylistDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isFiltered) "Prehrať výber (${tracks.size})" else "Prehrať (${allTracks.size})",
+                            text = if (isFiltered) {
+                                s.t("Prehrať výber (${tracks.size})", "Play filtered (${tracks.size})", "Auswahl abspielen (${tracks.size})", "Přehrát výběr (${tracks.size})")
+                            } else {
+                                s.t("Prehrať (${allTracks.size})", "Play (${allTracks.size})", "Abspielen (${allTracks.size})", "Přehrát (${allTracks.size})")
+                            },
                             color = OnPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -631,7 +661,7 @@ fun PlaylistDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Náhodne",
+                            text = s.t("Náhodne", "Shuffle", "Zufällig", "Náhodně"),
                             color = OnSurface,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
@@ -681,7 +711,7 @@ fun PlaylistDetailScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Skladby (${tracks.size})",
+                                    text = "${s.localizeChip("Skladby")} (${tracks.size})",
                                     color = if (isTracksMode) OnPrimaryContainer else OnSurface,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -717,9 +747,14 @@ fun PlaylistDetailScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = if (detail.kind == "Žáner") {
-                                            "Z čoho to je / Albumy (${filteredAlbums.size})"
+                                            s.t(
+                                                "Z čoho to je / Albumy (${filteredAlbums.size})",
+                                                "Albums / Sources (${filteredAlbums.size})",
+                                                "Alben / Quellen (${filteredAlbums.size})",
+                                                "Z čeho to je / Alba (${filteredAlbums.size})"
+                                            )
                                         } else {
-                                            "Albumy (${filteredAlbums.size})"
+                                            "${s.localizeChip("Albumy")} (${filteredAlbums.size})"
                                         },
                                         color = if (isAlbumsMode) OnPrimaryContainer else OnSurface,
                                         fontSize = 12.sp,
@@ -756,7 +791,7 @@ fun PlaylistDetailScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Interpreti (${filteredArtists.size})",
+                                        text = "${s.localizeChip("Interpreti")} (${filteredArtists.size})",
                                         color = if (isArtistsMode) OnPrimaryContainer else OnSurface,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
@@ -791,7 +826,12 @@ fun PlaylistDetailScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "Všetky štýly (${allTracks.size})",
+                                        text = s.t(
+                                            "Všetky štýly (${allTracks.size})",
+                                            "All styles (${allTracks.size})",
+                                            "Alle Stile (${allTracks.size})",
+                                            "Všechny styly (${allTracks.size})"
+                                        ),
                                         color = if (isAllSelected) SurfaceContainerLowest else OnSurface,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
@@ -848,7 +888,7 @@ fun PlaylistDetailScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
-                            contentDescription = "Filtrovať",
+                            contentDescription = s.t("Filtrovať", "Filter", "Filtern", "Filtrovat"),
                             tint = OnSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -867,7 +907,12 @@ fun PlaylistDetailScreen(
                             decorationBox = { innerTextField ->
                                 if (filterQuery.isEmpty()) {
                                     Text(
-                                        text = "Filtrovať v „${detail.title}“ (film, hra, album, kapela, skladba)…",
+                                        text = s.t(
+                                            "Filtrovať v „${detail.title}“ (film, hra, album, kapela, skladba)…",
+                                            "Filter in \"${detail.title}\" (album, artist, track)…",
+                                            "In „${detail.title}“ filtern (Album, Künstler, Titel)…",
+                                            "Filtrovat v „${detail.title}“ (film, hra, album, kapela, skladba)…"
+                                        ),
                                         color = OnSurfaceVariant,
                                         fontSize = 12.sp,
                                         maxLines = 1,
@@ -884,7 +929,7 @@ fun PlaylistDetailScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Vyčistiť",
+                                    contentDescription = s.t("Vyčistiť", "Clear", "Leeren", "Vyčistit"),
                                     tint = OnSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -919,13 +964,17 @@ fun PlaylistDetailScreen(
                                 )
                                 Column {
                                     Text(
-                                        text = if (selectedAlbumFilterId != null) "VYBRANÝ ALBUM / DIELO" else "VYBRANÝ INTERPRET",
+                                        text = if (selectedAlbumFilterId != null) {
+                                            s.t("VYBRANÝ ALBUM / DIELO", "SELECTED ALBUM", "AUSGEWÄHLTES ALBUM", "VYBRANÉ ALBUM / DÍLO")
+                                        } else {
+                                            s.t("VYBRANÝ INTERPRET", "SELECTED ARTIST", "AUSGEWÄHLTER KÜNSTLER", "VYBRANÝ INTERPRET")
+                                        },
                                         color = SecondaryFixed,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = "$activeLabel (${tracks.size} ${plural(tracks.size, "skladba", "skladby", "skladieb")})",
+                                        text = "$activeLabel (${tracks.size})",
                                         color = OnSurface,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
@@ -947,7 +996,7 @@ fun PlaylistDetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "Celý album",
+                                            text = s.t("Celý album", "Full album", "Ganzes Album", "Celé album"),
                                             color = OnPrimaryContainer,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
@@ -974,12 +1023,12 @@ fun PlaylistDetailScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = "Zrušiť filter",
+                                        contentDescription = s.t("Zrušiť filter", "Clear filter", "Filter löschen", "Zrušit filtr"),
                                         tint = OnSurface,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "Všetko",
+                                        text = s.localizeChip("Všetko"),
                                         color = OnSurface,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
@@ -1009,7 +1058,7 @@ fun PlaylistDetailScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Klikni pre výber (OK)",
+                        text = s.t("Klikni pre výber (OK)", "Tap to select", "Zum Auswählen tippen", "Klikni pro výběr (OK)"),
                         color = SecondaryFixed,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -1067,13 +1116,18 @@ fun PlaylistDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Interpreti / Autori v žánri (${filteredArtists.size})",
+                        text = s.t(
+                            "Interpreti / Autori v žánri (${filteredArtists.size})",
+                            "Artists in selection (${filteredArtists.size})",
+                            "Künstler in der Auswahl (${filteredArtists.size})",
+                            "Interpreti / Autoři v žánru (${filteredArtists.size})"
+                        ),
                         color = OnSurface,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Klikni pre skladby alebo profil",
+                        text = s.t("Klikni pre skladby alebo profil", "Tap for songs or profile", "Tippen für Titel oder Profil", "Klikni pro skladby nebo profil"),
                         color = SecondaryFixed,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -1093,7 +1147,7 @@ fun PlaylistDetailScreen(
                             album = AlbumItem(
                                 id = artistItem.id,
                                 title = artistItem.name,
-                                subtitle = "Interpret / Kapela",
+                                subtitle = s.t("Interpret / Kapela", "Artist / Band", "Künstler / Band", "Interpret / Kapela"),
                                 techSpec = artistItem.trackCount,
                                 badge = "",
                                 imageUrl = artistItem.imageUrl
@@ -1160,7 +1214,7 @@ fun PlaylistDetailScreen(
                             }
                             if (filteredAlbums.size > 4) {
                                 Text(
-                                    text = "Všetky (${filteredAlbums.size}) ➔",
+                                    text = "${s.localizeChip("Všetko")} (${filteredAlbums.size}) ➔",
                                     color = SecondaryFixed,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1228,7 +1282,12 @@ fun PlaylistDetailScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Zobraziť všetky diela / albumy na výber (${filteredAlbums.size})",
+                                    text = s.t(
+                                        "Zobraziť všetky diela / albumy na výber (${filteredAlbums.size})",
+                                        "View all albums (${filteredAlbums.size})",
+                                        "Alle Alben anzeigen (${filteredAlbums.size})",
+                                        "Zobrazit všechna díla / alba (${filteredAlbums.size})"
+                                    ),
                                     color = SecondaryFixed,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
@@ -1262,7 +1321,12 @@ fun PlaylistDetailScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "Všetky skladby (${allTracks.size})",
+                                        text = s.t(
+                                            "Všetky skladby (${allTracks.size})",
+                                            "All songs (${allTracks.size})",
+                                            "Alle Titel (${allTracks.size})",
+                                            "Všechny skladby (${allTracks.size})"
+                                        ),
                                         color = if (isAllSelected) OnPrimaryContainer else OnSurface,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
@@ -1317,7 +1381,11 @@ fun PlaylistDetailScreen(
                             val activeAlbumTitle = artistAlbums.find { it.id == selectedAlbumFilterId }?.title
                                 ?: selectedArtistFilterName
                             Text(
-                                text = if (activeAlbumTitle != null) "Skladby • $activeAlbumTitle" else "Všetky skladby",
+                                text = if (activeAlbumTitle != null) {
+                                    "${s.localizeChip("Skladby")} • $activeAlbumTitle"
+                                } else {
+                                    s.t("Všetky skladby", "All songs", "Alle Titel", "Všechny skladby")
+                                },
                                 color = OnSurface,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1345,7 +1413,12 @@ fun PlaylistDetailScreen(
 
                     if (detail.isLoading) {
                         Text(
-                            text = "Načítavam všetky skladby a albumy zo servera…",
+                            text = s.t(
+                                "Načítavam všetky skladby a albumy zo servera…",
+                                "Loading songs and albums from server…",
+                                "Titel und Alben werden vom Server geladen…",
+                                "Načítám všechny skladby a alba ze serveru…"
+                            ),
                             color = OnSurfaceVariant,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(vertical = 12.dp)
@@ -1359,7 +1432,7 @@ fun PlaylistDetailScreen(
                         )
                     } else if (tracks.isEmpty()) {
                         Text(
-                            text = "Žiadne skladby",
+                            text = s.t("Žiadne skladby", "No songs", "Keine Titel", "Žádné skladby"),
                             color = OnSurfaceVariant,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(vertical = 12.dp)
@@ -1451,6 +1524,7 @@ private fun ArtistAlbumRowCard(
                 )
             }
         }
+        val s = LocalAppStrings.current
         if (onSecondaryAction != null) {
             IconButton(
                 onClick = onSecondaryAction,
@@ -1460,7 +1534,7 @@ private fun ArtistAlbumRowCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.Person,
-                    contentDescription = "Celý profil interpreta",
+                    contentDescription = s.t("Celý profil interpreta", "Full artist profile", "Vollständiges Künstlerprofil", "Celý profil interpreta"),
                     tint = SecondaryFixed,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1468,7 +1542,7 @@ private fun ArtistAlbumRowCard(
         } else {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "Otvoriť album",
+                contentDescription = s.t("Otvoriť album", "Open album", "Album öffnen", "Otevřít album"),
                 tint = Primary,
                 modifier = Modifier.size(20.dp)
             )
@@ -1627,6 +1701,7 @@ private fun PlaylistTrackItemRow(
             }
         }
 
+        val s = LocalAppStrings.current
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1634,7 +1709,7 @@ private fun PlaylistTrackItemRow(
             if (isDownloaded) {
                 Icon(
                     imageVector = Icons.Default.DownloadDone,
-                    contentDescription = "Stiahnuté",
+                    contentDescription = s.localizeChip("Stiahnuté"),
                     tint = Secondary,
                     modifier = Modifier
                         .padding(end = 4.dp)
@@ -1656,7 +1731,7 @@ private fun PlaylistTrackItemRow(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Person,
-                        contentDescription = "Prejsť na interpreta",
+                        contentDescription = s.t("Prejsť na interpreta", "Go to artist", "Zum Künstler", "Přejít na interpreta"),
                         tint = SecondaryFixed,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1670,7 +1745,7 @@ private fun PlaylistTrackItemRow(
             ) {
                 Icon(
                     imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = "Obľúbené",
+                    contentDescription = s.localizeChip("Obľúbené"),
                     tint = if (isLiked) Primary else OnSurfaceVariant,
                     modifier = Modifier.size(19.dp)
                 )
@@ -1683,7 +1758,7 @@ private fun PlaylistTrackItemRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Možnosti",
+                    contentDescription = s.t("Možnosti", "Options", "Optionen", "Možnosti"),
                     tint = OnSurfaceVariant,
                     modifier = Modifier.size(19.dp)
                 )

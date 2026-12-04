@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LocalAppStrings
 import com.example.data.PlaylistItem
 import com.example.data.TrackItem
 import com.example.data.plural
@@ -110,6 +111,7 @@ fun LibraryScreen(
     onClearDownloads: () -> Unit = {},
     onClearHistory: () -> Unit = {}
 ) {
+    val s = LocalAppStrings.current
     val chips = listOf("Playlisty", "História", "Obľúbené", "Stiahnuté", "Albumy", "Interpreti")
 
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -117,13 +119,13 @@ fun LibraryScreen(
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("Nový playlist") },
+            title = { Text(s.t("Nový playlist", "New playlist", "Neue Playlist", "Nový playlist")) },
             text = {
                 OutlinedTextField(
                     value = newPlaylistName,
                     onValueChange = { newPlaylistName = it },
                     singleLine = true,
-                    label = { Text("Názov") }
+                    label = { Text(s.t("Názov", "Name", "Name", "Název")) }
                 )
             },
             confirmButton = {
@@ -131,10 +133,12 @@ fun LibraryScreen(
                     onCreateNewPlaylist(newPlaylistName)
                     newPlaylistName = ""
                     showCreateDialog = false
-                }) { Text("Vytvoriť") }
+                }) { Text(s.t("Vytvoriť", "Create", "Erstellen", "Vytvořit")) }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }) { Text("Zrušiť") }
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text(s.t("Zrušiť", "Cancel", "Abbrechen", "Zrušit"))
+                }
             }
         )
     }
@@ -209,7 +213,7 @@ fun LibraryScreen(
                             )
                         }
                         Text(
-                            text = chip,
+                            text = s.localizeChip(chip),
                             color = if (isSelected) OnPrimaryContainer else OnSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -243,13 +247,13 @@ fun LibraryScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     val countLabel = when (uiState.libraryFilterChip) {
-                        "Playlisty", "Playlists" -> "$itemCount playlistov"
-                        "Albumy", "Albums" -> "$itemCount albumov"
-                        "Interpreti", "Artists" -> "$itemCount interpretov"
-                        "História", "History" -> "$itemCount nedávnych skladieb"
-                        "Obľúbené", "Liked" -> "$itemCount obľúbených skladieb"
-                        "Stiahnuté", "Downloaded" -> "$itemCount offline skladieb"
-                        else -> "$itemCount položiek"
+                        "Playlisty", "Playlists" -> s.t("$itemCount playlistov", "$itemCount playlists", "$itemCount Playlists", "$itemCount playlistů")
+                        "Albumy", "Albums" -> s.t("$itemCount albumov", "$itemCount albums", "$itemCount Alben", "$itemCount alb")
+                        "Interpreti", "Artists" -> s.t("$itemCount interpretov", "$itemCount artists", "$itemCount Künstler", "$itemCount interpretů")
+                        "História", "History" -> s.t("$itemCount nedávnych skladieb", "$itemCount recent songs", "$itemCount letzte Titel", "$itemCount nedávných skladeb")
+                        "Obľúbené", "Liked" -> s.t("$itemCount obľúbených skladieb", "$itemCount liked songs", "$itemCount Lieblingstitel", "$itemCount oblíbených skladeb")
+                        "Stiahnuté", "Downloaded" -> s.t("$itemCount offline skladieb", "$itemCount offline songs", "$itemCount Offline-Titel", "$itemCount offline skladeb")
+                        else -> s.t("$itemCount položiek", "$itemCount items", "$itemCount Einträge", "$itemCount položek")
                     }
                     Text(
                         text = countLabel,
@@ -264,8 +268,14 @@ fun LibraryScreen(
                                 .clip(CircleShape)
                                 .background(OnSurfaceVariant.copy(alpha = 0.6f))
                         )
+                        val formattedServerCount = java.text.NumberFormat.getIntegerInstance().format(uiState.serverSongCount)
                         Text(
-                            text = "${java.text.NumberFormat.getIntegerInstance().format(uiState.serverSongCount)} skladieb na serveri",
+                            text = s.t(
+                                "$formattedServerCount skladieb na serveri",
+                                "$formattedServerCount songs on server",
+                                "$formattedServerCount Titel auf dem Server",
+                                "$formattedServerCount skladeb na serveru"
+                            ),
                             color = Secondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
@@ -283,7 +293,7 @@ fun LibraryScreen(
                     ) {
                         Icon(
                             imageVector = if (uiState.libraryIsGridView) Icons.Default.FormatListBulleted else Icons.Default.GridView,
-                            contentDescription = "Prepnúť zobrazenie",
+                            contentDescription = s.t("Prepnúť zobrazenie", "Toggle view", "Ansicht wechseln", "Přepnout zobrazení"),
                             tint = OnSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
@@ -294,7 +304,7 @@ fun LibraryScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
-                            contentDescription = "Hľadať",
+                            contentDescription = s.t("Hľadať", "Search", "Suchen", "Hledat"),
                             tint = OnSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
@@ -354,14 +364,20 @@ fun LibraryScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Obľúbené",
+                            text = s.localizeChip("Obľúbené"),
                             color = OnSurface,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(2.dp))
+                        val favCount = uiState.favoriteTracks.size
                         Text(
-                            text = "${uiState.favoriteTracks.size} ${plural(uiState.favoriteTracks.size, "skladba", "skladby", "skladieb")}",
+                            text = s.t(
+                                "$favCount ${plural(favCount, "skladba", "skladby", "skladieb")}",
+                                if (favCount == 1) "1 song" else "$favCount songs",
+                                "$favCount Titel",
+                                "$favCount ${plural(favCount, "skladba", "skladby", "skladeb")}"
+                            ),
                             color = OnSurfaceVariant,
                             fontSize = 12.sp
                         )
@@ -406,14 +422,14 @@ fun LibraryScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Náhodný mix",
+                            text = s.t("Náhodný mix", "Random Mix", "Zufallsmix", "Náhodný mix"),
                             color = OnSurface,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Náhodné skladby zo servera",
+                            text = s.t("Náhodné skladby zo servera", "Random songs from server", "Zufällige Titel vom Server", "Náhodné skladby ze serveru"),
                             color = OnSurfaceVariant,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -435,13 +451,38 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     val msg = when {
-                        isHistory -> "Zatiaľ žiadna história prehrávania. Skladby, ktoré si pustíš, sa zobrazia tu."
-                        isDownloaded -> "Nemáš žiadne stiahnuté skladby. Skladby si môžeš stiahnuť v prehrávači alebo cez ponuku skladby."
-                        !uiState.isLoggedIn -> "Najprv sa pripoj k svojmu Navidrome serveru."
-                        uiState.libraryLoading -> "Načítavam knižnicu…"
+                        isHistory -> s.t(
+                            "Zatiaľ žiadna história prehrávania. Skladby, ktoré si pustíš, sa zobrazia tu.",
+                            "No playback history yet. Songs you play will appear here.",
+                            "Noch kein Wiedergabeverlauf. Gespielte Titel erscheinen hier.",
+                            "Zatím žádná historie přehrávání. Skladby, které si pustíš, se zobrazí zde."
+                        )
+                        isDownloaded -> s.t(
+                            "Nemáš žiadne stiahnuté skladby. Skladby si môžeš stiahnuť v prehrávači alebo cez ponuku skladby.",
+                            "No downloaded songs yet. You can download tracks from the player or track menu.",
+                            "Noch keine heruntergeladenen Titel. Du kannst Titel im Player oder im Titelmenü herunterladen.",
+                            "Nemáš žádné stažené skladby. Skladby si můžeš stáhnout v přehrávači nebo přes nabídku skladby."
+                        )
+                        !uiState.isLoggedIn -> s.t(
+                            "Najprv sa pripoj k svojmu Navidrome serveru.",
+                            "Connect to your Navidrome server first.",
+                            "Verbinde dich zuerst mit deinem Navidrome-Server.",
+                            "Nejprve se připoj ke svému Navidrome serveru."
+                        )
+                        uiState.libraryLoading -> s.t("Načítavam knižnicu…", "Loading library…", "Mediathek wird geladen…", "Načítám knihovnu…")
                         uiState.libraryError != null -> uiState.libraryError ?: ""
-                        isFavorites -> "Zatiaľ nemáš žiadne obľúbené skladby. Označ ich srdiečkom."
-                        else -> "V tejto sekcii zatiaľ nič nie je."
+                        isFavorites -> s.t(
+                            "Zatiaľ nemáš žiadne obľúbené skladby. Označ ich srdiečkom.",
+                            "No liked songs yet. Tap the heart icon on any track to save it here.",
+                            "Noch keine Lieblingstitel. Tippe auf das Herzsymbol, um Titel zu speichern.",
+                            "Zatím nemáš žádné oblíbené skladby. Označ je srdíčkem."
+                        )
+                        else -> s.t(
+                            "V tejto sekcii zatiaľ nič nie je.",
+                            "Nothing in this section yet.",
+                            "In diesem Bereich gibt es noch nichts.",
+                            "V této sekci zatím nic není."
+                        )
                     }
                     Text(text = msg, color = OnSurfaceVariant, fontSize = 14.sp)
                     if (!uiState.isLoggedIn) {
@@ -452,7 +493,12 @@ fun LibraryScreen(
                                 .clickable { onOpenServerLogin() }
                                 .padding(horizontal = 22.dp, vertical = 10.dp)
                         ) {
-                            Text("Pripojiť k Navidrome", color = OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = s.t("Pripojiť k Navidrome", "Connect to Navidrome", "Mit Navidrome verbinden", "Připojit k Navidrome"),
+                                color = OnPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     } else if (!uiState.libraryLoading && uiState.libraryError != null) {
                         Box(
@@ -462,7 +508,12 @@ fun LibraryScreen(
                                 .clickable { onRetry() }
                                 .padding(horizontal = 22.dp, vertical = 10.dp)
                         ) {
-                            Text("Skúsiť znova", color = OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = s.t("Skúsiť znova", "Try again", "Erneut versuchen", "Zkusit znovu"),
+                                color = OnSurface,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -482,13 +533,18 @@ fun LibraryScreen(
                     ) {
                         Column {
                             Text(
-                                text = "História prehrávania (${uiState.historyTracks.size})",
+                                text = s.t(
+                                    "História prehrávania (${uiState.historyTracks.size})",
+                                    "Playback history (${uiState.historyTracks.size})",
+                                    "Wiedergabeverlauf (${uiState.historyTracks.size})",
+                                    "Historie přehrávání (${uiState.historyTracks.size})"
+                                ),
                                 color = OnSurface,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Uložené v pamäti zariadenia",
+                                text = s.t("Uložené v pamäti zariadenia", "Stored on this device", "Auf diesem Gerät gespeichert", "Uloženo v paměti zařízení"),
                                 color = SecondaryFixed,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -514,7 +570,7 @@ fun LibraryScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Prehrať",
+                                    text = s.t("Prehrať", "Play", "Abspielen", "Přehrát"),
                                     color = OnPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -526,7 +582,7 @@ fun LibraryScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Delete,
-                                    contentDescription = "Vymazať históriu",
+                                    contentDescription = s.t("Vymazať históriu", "Clear history", "Verlauf löschen", "Vymazat historii"),
                                     tint = OnSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -556,13 +612,23 @@ fun LibraryScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Stiahnuté skladby (${uiState.downloadedTracks.size})",
+                                text = s.t(
+                                    "Stiahnuté skladby (${uiState.downloadedTracks.size})",
+                                    "Downloaded songs (${uiState.downloadedTracks.size})",
+                                    "Heruntergeladene Titel (${uiState.downloadedTracks.size})",
+                                    "Stažené skladby (${uiState.downloadedTracks.size})"
+                                ),
                                 color = OnSurface,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "V pamäti: ${uiState.downloadedSizeText}",
+                                text = s.t(
+                                    "V pamäti: ${uiState.downloadedSizeText}",
+                                    "On device: ${uiState.downloadedSizeText}",
+                                    "Speicher: ${uiState.downloadedSizeText}",
+                                    "V paměti: ${uiState.downloadedSizeText}"
+                                ),
                                 color = SecondaryFixed,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -588,7 +654,7 @@ fun LibraryScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Prehrať",
+                                    text = s.t("Prehrať", "Play", "Abspielen", "Přehrát"),
                                     color = OnPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -600,7 +666,7 @@ fun LibraryScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Delete,
-                                    contentDescription = "Vymazať stiahnuté",
+                                    contentDescription = s.t("Vymazať stiahnuté", "Clear downloads", "Downloads löschen", "Vymazat stažené"),
                                     tint = OnSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -691,13 +757,13 @@ fun LibraryScreen(
                     }
                     Column {
                         Text(
-                            text = "Nový zoznam skladieb",
+                            text = s.t("Nový zoznam skladieb", "New playlist", "Neue Playlist", "Nový seznam skladeb"),
                             color = OnSurface,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Vytvorí sa priamo na serveri",
+                            text = s.t("Vytvorí sa priamo na serveri", "Created directly on your server", "Wird direkt auf dem Server erstellt", "Vytvoří se přímo na serveru"),
                             color = OnSurfaceVariant,
                             fontSize = 12.sp
                         )
@@ -713,7 +779,7 @@ fun LibraryScreen(
                         .testTag("library_create_playlist_btn")
                 ) {
                     Text(
-                        text = "Vytvoriť",
+                        text = s.t("Vytvoriť", "Create", "Erstellen", "Vytvořit"),
                         color = OnSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -732,6 +798,7 @@ private fun LibraryTrackRow(
     onClick: () -> Unit,
     onMenuClick: (() -> Unit)? = null
 ) {
+    val s = LocalAppStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -768,7 +835,7 @@ private fun LibraryTrackRow(
                 if (isDownloaded) {
                     Icon(
                         imageVector = Icons.Default.DownloadDone,
-                        contentDescription = "Stiahnuté",
+                        contentDescription = s.localizeChip("Stiahnuté"),
                         tint = SecondaryFixed,
                         modifier = Modifier.size(14.dp)
                     )
@@ -793,7 +860,7 @@ private fun LibraryTrackRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Možnosti",
+                    contentDescription = s.t("Možnosti", "Options", "Optionen", "Možnosti"),
                     tint = OnSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -1043,6 +1110,7 @@ private fun LibraryPlaylistRow(
             }
         }
 
+        val s = LocalAppStrings.current
         IconButton(
             onClick = onClick,
             modifier = Modifier
@@ -1051,7 +1119,7 @@ private fun LibraryPlaylistRow(
         ) {
             Icon(
                 imageVector = Icons.Default.MoreVert,
-                contentDescription = "Možnosti",
+                contentDescription = s.t("Možnosti", "Options", "Optionen", "Možnosti"),
                 tint = OnSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )

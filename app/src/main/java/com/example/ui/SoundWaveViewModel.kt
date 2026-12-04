@@ -262,6 +262,7 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         refreshDownloadedTracks()
         val initial = _uiState.value
         TrackPrefetchManager.enabled = initial.prefetchNextTracksEnabled
+        AudioEffectsManager.setTvOutput(com.example.isTelevision(app))
         AudioEffectsManager.setAutoGainEnabled(initial.autoGainEnabled)
         AudioEffectsManager.setSpatialEnabled(initial.crossfeedEnabled)
         AudioEffectsManager.setSubBassBoost(initial.subBassBoostDb)
@@ -414,7 +415,7 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             themeMode = settings.getThemeMode(),
             isSimpleMode = settings.isSimpleMode(),
             appLanguage = settings.getAppLanguage(),
-            strings = com.example.data.AppStrings.forLanguage(settings.getAppLanguage())
+            strings = resolveAppStrings(settings.getAppLanguage())
         )
     }
 
@@ -422,18 +423,38 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
     // Helpers
     // ---------------------------------------------------------------------------------------------
 
+    private fun resolveAppStrings(savedLang: String): com.example.data.AppStringsBundle {
+        val perAppLocaleTag = try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                val lm = getApplication<Application>().getSystemService(android.app.LocaleManager::class.java)
+                val locales = lm?.applicationLocales
+                if (locales != null && !locales.isEmpty) locales[0]?.language else null
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        return com.example.data.AppStrings.forLanguage(savedLang, systemLocaleOverride = perAppLocaleTag)
+    }
+
     fun setAppLanguage(lang: String) {
         settings.setAppLanguage(lang)
+        val systemTag = if (lang.equals("SYSTEM", ignoreCase = true)) {
+            java.util.Locale.getDefault().language
+        } else {
+            null
+        }
         _uiState.update {
             it.copy(
                 appLanguage = lang,
-                strings = com.example.data.AppStrings.forLanguage(lang)
+                strings = com.example.data.AppStrings.forLanguage(lang, systemLocaleOverride = systemTag)
             )
         }
         try {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 val localeManager = getApplication<Application>().getSystemService(android.app.LocaleManager::class.java)
-                localeManager?.applicationLocales = if (lang == "SYSTEM" || lang.isBlank()) {
+                localeManager?.applicationLocales = if (lang.equals("SYSTEM", ignoreCase = true) || lang.isBlank()) {
                     android.os.LocaleList.getEmptyLocaleList()
                 } else {
                     android.os.LocaleList.forLanguageTags(lang)

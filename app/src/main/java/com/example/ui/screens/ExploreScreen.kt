@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.AlbumItem
 import com.example.data.ArtistItem
 import com.example.data.GenreItem
+import com.example.data.LocalAppStrings
 import com.example.data.PlaylistItem
 import com.example.data.TrackItem
 import com.example.ui.SoundWaveUiState
@@ -130,6 +131,7 @@ fun ExploreScreen(
     onServerStatusClick: () -> Unit,
     onTrackMenu: (TrackItem) -> Unit = {}
 ) {
+    val s = LocalAppStrings.current
     val categories = remember { listOf("Všetko", "Power Metal", "Skladby", "Interpreti", "Albumy", "Playlisty", "Žánre") }
     val content = uiState.exploreContent()
     val query = uiState.searchQuery.trim()
@@ -210,7 +212,10 @@ fun ExploreScreen(
                         Text(
                             text = buildAnnotatedString {
                                 withStyle(SpanStyle(color = OnSurface, fontWeight = FontWeight.SemiBold)) {
-                                    append(if (uiState.isLoggedIn) uiState.serverHost else "Server nie je pripojený")
+                                    append(
+                                        if (uiState.isLoggedIn) uiState.serverHost
+                                        else s.t("Server nie je pripojený", "Server not connected", "Server nicht verbunden", "Server není připojen")
+                                    )
                                 }
                                 if (uiState.serverInfoText.isNotBlank() && uiState.isLoggedIn) {
                                     withStyle(SpanStyle(color = Outline)) {
@@ -235,9 +240,9 @@ fun ExploreScreen(
                     ) {
                         Text(
                             text = when {
-                                !uiState.isLoggedIn -> "PRIHLÁSIŤ"
+                                !uiState.isLoggedIn -> s.t("PRIHLÁSIŤ", "SIGN IN", "ANMELDEN", "PŘIHLÁSIT")
                                 online -> "ONLINE"
-                                else -> "NEDOSTUPNÝ"
+                                else -> s.t("NEDOSTUPNÝ", "OFFLINE", "OFFLINE", "NEDOSTUPNÝ")
                             },
                             color = SecondaryFixed,
                             fontSize = 10.sp,
@@ -268,7 +273,7 @@ fun ExploreScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Search,
-                        contentDescription = "Hľadať",
+                        contentDescription = s.t("Hľadať", "Search", "Suchen", "Hledat"),
                         tint = OnSurfaceVariant,
                         modifier = Modifier.size(22.dp)
                     )
@@ -289,7 +294,7 @@ fun ExploreScreen(
                         decorationBox = { innerTextField ->
                             if (uiState.searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Hľadaj v knižnici Navidrome...",
+                                    text = s.searchPlaceholder,
                                     color = Outline,
                                     fontSize = 15.sp
                                 )
@@ -304,7 +309,7 @@ fun ExploreScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Vymazať hľadanie",
+                                contentDescription = s.t("Vymazať hľadanie", "Clear search", "Suche löschen", "Vymazat hledání"),
                                 tint = OnSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -338,7 +343,7 @@ fun ExploreScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = category,
+                            text = s.localizeChip(category),
                             color = if (isSelected) OnPrimaryContainer else OnSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
@@ -383,7 +388,12 @@ fun ExploreScreen(
                             )
                         }
                         Text(
-                            text = "Filtre skladieb (${uiState.activeAudiophileFilters.size} aktívne)",
+                            text = s.t(
+                                "Filtre skladieb (${uiState.activeAudiophileFilters.size} aktívne)",
+                                "Track filters (${uiState.activeAudiophileFilters.size} active)",
+                                "Titelfilter (${uiState.activeAudiophileFilters.size} aktiv)",
+                                "Filtry skladeb (${uiState.activeAudiophileFilters.size} aktivní)"
+                            ),
                             color = OnSurface,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
@@ -413,7 +423,7 @@ fun ExploreScreen(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "Resetovať",
+                            text = s.t("Resetovať", "Reset", "Zurücksetzen", "Resetovat"),
                             color = OnSurfaceVariant,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -427,7 +437,7 @@ fun ExploreScreen(
                 ) {
                     AudiophileTagPill(
                         icon = Icons.Default.CheckCircle,
-                        text = "FLAC / Bezstratové",
+                        text = s.t("FLAC / Bezstratové", "FLAC / Lossless", "FLAC / Verlustfrei", "FLAC / Bezztrátové"),
                         active = "FLAC / Bezstratové" in uiState.activeAudiophileFilters,
                         tint = SecondaryFixed,
                         iconTint = SecondaryContainer,
@@ -435,7 +445,7 @@ fun ExploreScreen(
                     )
                     AudiophileTagPill(
                         icon = Icons.Default.GraphicEq,
-                        text = "Vzorkovanie ≥ 24-bit",
+                        text = s.t("Vzorkovanie ≥ 24-bit", "Bit depth ≥ 24-bit", "Bittiefe ≥ 24-Bit", "Vzorkování ≥ 24-bit"),
                         active = "Vzorkovanie ≥ 24-bit" in uiState.activeAudiophileFilters,
                         tint = SecondaryFixed,
                         iconTint = SecondaryContainer,
@@ -443,7 +453,7 @@ fun ExploreScreen(
                     )
                     AudiophileTagPill(
                         icon = Icons.Default.CalendarToday,
-                        text = "Rok: 1980 – 1989",
+                        text = s.t("Rok: 1980 – 1989", "Year: 1980 – 1989", "Jahr: 1980 – 1989", "Rok: 1980 – 1989"),
                         active = "Rok: 1980 – 1989" in uiState.activeAudiophileFilters,
                         tint = TertiaryFixed,
                         iconTint = Tertiary,
@@ -466,10 +476,20 @@ fun ExploreScreen(
         if (uiState.exploreLoading || uiState.exploreError != null || nothingFound || !uiState.isLoggedIn) {
             item {
                 val text = when {
-                    !uiState.isLoggedIn -> "Najprv sa pripoj k svojmu Navidrome serveru."
+                    !uiState.isLoggedIn -> s.t(
+                        "Najprv sa pripoj k svojmu Navidrome serveru.",
+                        "Connect to your Navidrome server first.",
+                        "Verbinde dich zuerst mit deinem Navidrome-Server.",
+                        "Nejprve se připoj ke svému Navidrome serveru."
+                    )
                     uiState.exploreError != null -> uiState.exploreError ?: ""
-                    uiState.exploreLoading -> "Hľadám…"
-                    else -> "Pre „$query“ sa nič nenašlo."
+                    uiState.exploreLoading -> s.t("Hľadám…", "Searching…", "Suche läuft…", "Hledám…")
+                    else -> s.t(
+                        "Pre „$query“ sa nič nenašlo.",
+                        "Nothing found for \"$query\".",
+                        "Nichts gefunden für „$query“.",
+                        "Pro „$query“ nebylo nic nalezeno."
+                    )
                 }
                 Text(
                     text = text,
@@ -490,7 +510,7 @@ fun ExploreScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "NAJLEPŠIA ZHODA",
+                        text = s.t("NAJLEPŠIA ZHODA", "TOP RESULT", "BESTER TREFFER", "NEJLEPŠÍ SHODA"),
                         color = Primary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -533,7 +553,7 @@ fun ExploreScreen(
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "INTERPRET",
+                                    text = s.t("INTERPRET", "ARTIST", "KÜNSTLER", "INTERPRET"),
                                     color = SecondaryFixed,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
@@ -574,7 +594,7 @@ fun ExploreScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Otvoriť",
+                                    text = s.t("Otvoriť", "Open", "Öffnen", "Otevřít"),
                                     color = OnPrimaryContainer,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -601,7 +621,7 @@ fun ExploreScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (isSearching) "Skladby" else "Náhodný výber",
+                            text = if (isSearching) s.localizeChip("Skladby") else s.t("Náhodný výber", "Random picks", "Zufällige Auswahl", "Náhodný výběr"),
                             color = OnSurface,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
@@ -644,7 +664,7 @@ fun ExploreScreen(
         if (show("Albumy") && chunkedAlbums.isNotEmpty()) {
             item(key = "explore_albums_header") {
                 Text(
-                    text = if (isSearching) "Albumy" else "Nové albumy na serveri",
+                    text = if (isSearching) s.localizeChip("Albumy") else s.t("Nové albumy na serveri", "New albums on server", "Neue Alben auf dem Server", "Nová alba na serveru"),
                     color = OnSurface,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -681,7 +701,7 @@ fun ExploreScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = if (isSearching) "Interpreti" else "Interpreti na serveri",
+                        text = if (isSearching) s.localizeChip("Interpreti") else s.t("Interpreti na serveri", "Artists on server", "Künstler auf dem Server", "Interpreti na serveru"),
                         color = OnSurface,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
@@ -740,7 +760,7 @@ fun ExploreScreen(
         if (show("Playlisty") && playlists.isNotEmpty()) {
             item(key = "explore_playlists_header") {
                 Text(
-                    text = "Playlisty",
+                    text = s.localizeChip("Playlisty"),
                     color = OnSurface,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -797,7 +817,7 @@ fun ExploreScreen(
         if (show("Žánre") && genres.isNotEmpty()) {
             item(key = "explore_genres_header") {
                 Text(
-                    text = "Žánre",
+                    text = s.localizeChip("Žánre"),
                     color = OnSurface,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -875,7 +895,7 @@ fun ExploreScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Skenovanie knižnice na serveri",
+                            text = s.t("Skenovanie knižnice na serveri", "Server library scan", "Server-Mediathek scannen", "Skenování knihovny na serveru"),
                             color = OnSurface,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -901,7 +921,11 @@ fun ExploreScreen(
                         .testTag("explore_scan_server_btn")
                 ) {
                     Text(
-                        text = if (uiState.isScanningServer) "Skenujem..." else "Skenovať",
+                        text = if (uiState.isScanningServer) {
+                            s.t("Skenujem...", "Scanning...", "Scanne...", "Skenuji...")
+                        } else {
+                            s.t("Skenovať", "Scan", "Scannen", "Skenovat")
+                        },
                         color = OnSurface,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -1055,6 +1079,7 @@ private fun ExploreTrackRow(
             }
         }
 
+        val s = LocalAppStrings.current
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1072,7 +1097,7 @@ private fun ExploreTrackRow(
             ) {
                 Icon(
                     imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = "Obľúbené",
+                    contentDescription = s.localizeChip("Obľúbené"),
                     tint = if (isLiked) PrimaryContainer else OnSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -1085,7 +1110,7 @@ private fun ExploreTrackRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Možnosti",
+                    contentDescription = s.t("Možnosti", "Options", "Optionen", "Možnosti"),
                     tint = OnSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )

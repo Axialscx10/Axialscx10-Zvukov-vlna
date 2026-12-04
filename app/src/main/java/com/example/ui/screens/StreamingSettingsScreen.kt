@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,7 +59,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Settings
@@ -141,6 +142,7 @@ fun StreamingSettingsScreen(
     onSelectQualityPreset: (String, String) -> Unit = { _, _ -> },
     onTogglePrefetchNextTracks: () -> Unit = {}
 ) {
+    val s = com.example.data.LocalAppStrings.current
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -196,7 +198,7 @@ fun StreamingSettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = if (uiState.isLoggedIn) uiState.serverHost else "Nepripojené",
+                                text = if (uiState.isLoggedIn) uiState.serverHost else s.serverDisconnected,
                                 color = OnSurface,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -212,9 +214,9 @@ fun StreamingSettingsScreen(
                             ) {
                                 Text(
                                     text = when {
-                                        !uiState.isLoggedIn -> "PRIHLÁSIŤ"
+                                        !uiState.isLoggedIn -> s.t("PRIHLÁSIŤ", "SIGN IN", "ANMELDEN", "PŘIHLÁSIT")
                                         uiState.pingMs >= 0 -> "ONLINE"
-                                        else -> "NEDOSTUPNÝ"
+                                        else -> s.t("NEDOSTUPNÝ", "OFFLINE", "OFFLINE", "NEDOSTUPNÝ")
                                     },
                                     color = Secondary,
                                     fontSize = 9.sp,
@@ -223,7 +225,14 @@ fun StreamingSettingsScreen(
                             }
                         }
                         Text(
-                            text = uiState.serverInfoText.ifBlank { "Klikni a pripoj sa k Navidrome serveru" },
+                            text = uiState.serverInfoText.ifBlank {
+                                s.t(
+                                    "Klikni a pripoj sa k Navidrome serveru",
+                                    "Tap to connect to your Navidrome server",
+                                    "Tippen, um mit deinem Navidrome-Server zu verbinden",
+                                    "Klikni a připoj se k Navidrome serveru"
+                                )
+                            },
                             color = Outline,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -281,23 +290,23 @@ fun StreamingSettingsScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Vzhľad a motív aplikácie",
+                        text = s.t("Jazyk a téma aplikácie", "Language & App Theme", "Sprache & App-Theme", "Jazyk a motiv aplikace"),
                         color = OnSurface,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                // 4 Theme Buttons: Tmavý, Svetlý, Amoled, Systém
+                // 4 Theme Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val themes = listOf(
-                        Triple("DARK", "Tmavý", Icons.Default.DarkMode),
-                        Triple("LIGHT", "Svetlý", Icons.Default.LightMode),
+                        Triple("DARK", s.t("Tmavý", "Dark", "Dunkel", "Tmavý"), Icons.Default.DarkMode),
+                        Triple("LIGHT", s.t("Svetlý", "Light", "Hell", "Světlý"), Icons.Default.LightMode),
                         Triple("AMOLED", "Amoled", Icons.Default.Brightness4),
-                        Triple("SYSTEM", "Systém", Icons.Default.BrightnessAuto)
+                        Triple("SYSTEM", s.t("Systém", "System", "System", "Systém"), Icons.Default.BrightnessAuto)
                     )
 
                     themes.forEach { (mode, label, icon) ->
@@ -307,8 +316,14 @@ fun StreamingSettingsScreen(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (isSelected) Primary.copy(alpha = 0.2f) else SurfaceContainerHigh)
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) Primary else Color.Transparent,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
                                 .clickable { onThemeModeChange(mode) }
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                                .padding(vertical = 10.dp, horizontal = 4.dp)
+                                .testTag("theme_btn_${mode.lowercase()}"),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -336,7 +351,7 @@ fun StreamingSettingsScreen(
                         .background(SurfaceContainerHighest)
                 )
 
-                // Jazyk aplikácie / Language selector
+                // App Language selector
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -357,7 +372,7 @@ fun StreamingSettingsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Jazyk aplikácie / Language",
+                                text = "${s.sectionLanguage} / Language",
                                 color = OnSurface,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
@@ -365,27 +380,33 @@ fun StreamingSettingsScreen(
                         }
                     }
 
-                    // 4 Language Buttons: Systém, Slovenčina, English, Čeština
+                    // 5 Language Buttons: Auto, English, Deutsch, Slovenčina, Čeština
+                    val languages = listOf(
+                        Triple("SYSTEM", s.t("Systém", "Auto", "Auto", "Systém"), "🌐"),
+                        Triple("en", "English", "🇬🇧"),
+                        Triple("de", "Deutsch", "🇩🇪"),
+                        Triple("sk", "Slovenčina", "🇸🇰"),
+                        Triple("cs", "Čeština", "🇨🇿")
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val languages = listOf(
-                            Triple("SYSTEM", "Systém", "🌐"),
-                            Triple("sk", "Slovenčina", "🇸🇰"),
-                            Triple("en", "English", "🇬🇧"),
-                            Triple("cs", "Čeština", "🇨🇿")
-                        )
-
                         languages.forEach { (code, label, flag) ->
                             val isSelected = uiState.appLanguage.equals(code, ignoreCase = true)
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) Primary.copy(alpha = 0.2f) else SurfaceContainerHigh)
+                                    .background(if (isSelected) Primary.copy(alpha = 0.22f) else SurfaceContainerHigh)
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) Primary else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
                                     .clickable { onLanguageChange(code) }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    .padding(vertical = 10.dp, horizontal = 2.dp)
+                                    .testTag("lang_btn_${code.lowercase()}"),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -396,7 +417,7 @@ fun StreamingSettingsScreen(
                                 Text(
                                     text = label,
                                     color = if (isSelected) Primary else OnSurface,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -433,7 +454,7 @@ fun StreamingSettingsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Zjednodušené rozhranie",
+                                text = s.simpleModeTitle,
                                 color = OnSurface,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -441,10 +462,21 @@ fun StreamingSettingsScreen(
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (uiState.isSimpleMode)
-                                "Zapnuté: Skryté zložité audiofilské parametre pre čistý zážitok"
-                            else
-                                "Vypnuté: Zobrazujú sa detailné technické audio parametre a FFmpeg",
+                            text = if (uiState.isSimpleMode) {
+                                s.t(
+                                    "Zapnuté: Skryté zložité audiofilské parametre pre čistý zážitok",
+                                    "Enabled: Advanced audiophile parameters hidden for a clean experience",
+                                    "Aktiviert: Komplexe audiophile Optionen für eine klare Ansicht ausgeblendet",
+                                    "Zapnuto: Skryté složité audiofilské parametry pro čistý zážitek"
+                                )
+                            } else {
+                                s.t(
+                                    "Vypnuté: Zobrazujú sa detailné technické audio parametre a FFmpeg",
+                                    "Disabled: Detailed technical audio parameters and codec options visible",
+                                    "Deaktiviert: Detaillierte Audio-Parameter und Codec-Optionen sichtbar",
+                                    "Vypnuto: Zobrazují se detailní technické audio parametry a FFmpeg"
+                                )
+                            },
                             color = OnSurfaceVariant,
                             fontSize = 11.sp
                         )
@@ -461,13 +493,12 @@ fun StreamingSettingsScreen(
             }
         }
 
-        // Section: RÝCHLE NÁSTROJE (Ekvalizér a Sprievodca)
+        // Section: Quick Tools (Equalizer & Guide)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Ekvalizér Card
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -494,20 +525,19 @@ fun StreamingSettingsScreen(
                     }
                     Column {
                         Text(
-                            text = "Ekvalizér & DSP",
+                            text = s.t("Ekvalizér & DSP", "Equalizer & DSP", "Equalizer & DSP", "Ekvalizér & DSP"),
                             color = OnSurface,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "10 pásiem & AutoEQ",
+                            text = s.t("10 pásiem & AutoEQ", "10 bands & AutoEQ", "10 Bänder & AutoEQ", "10 pásem & AutoEQ"),
                             color = OnSurfaceVariant,
                             fontSize = 10.sp
                         )
                     }
                 }
 
-                // Manuál Card
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -526,7 +556,7 @@ fun StreamingSettingsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MenuBook,
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
                             contentDescription = null,
                             tint = SecondaryFixed,
                             modifier = Modifier.size(18.dp)
@@ -534,13 +564,13 @@ fun StreamingSettingsScreen(
                     }
                     Column {
                         Text(
-                            text = "Sprievodca",
+                            text = s.t("Sprievodca", "Guide", "Anleitung", "Průvodce"),
                             color = OnSurface,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Klikací manuál",
+                            text = s.t("Interaktívny manuál", "Interactive manual", "Interaktives Handbuch", "Interaktivní manuál"),
                             color = OnSurfaceVariant,
                             fontSize = 10.sp
                         )
@@ -549,20 +579,48 @@ fun StreamingSettingsScreen(
             }
         }
 
-        // Section 1: Kvalita zvuku a streamovania (Jednoduchý a okamžitý výber)
+        // Section 1: Streaming Quality
         item {
             val isRawOriginal = uiState.backendCodec == "FLAC Stream"
             val currentRate = uiState.opusBitrateTarget
+            val kbps = currentRate.replace("k", "")
             val activeQualitySummary = when {
                 isRawOriginal && uiState.cellularTranscodingEnabled ->
-                    "Originál / FLAC na Wi-Fi • Na mobilných dátach MP3 (${currentRate.replace("k", "")} kbps)"
-                isRawOriginal -> "Originál / FLAC (Bez straty kvality – Direct Play)"
-                uiState.backendCodec == "MP3 (LAME)" -> "Prekódovanie: MP3 • ${currentRate.replace("k", "")} kbps"
-                uiState.backendCodec == "Opus (libopus)" -> "Prekódovanie: Opus • ${currentRate.replace("k", "")} kbps"
-                else -> "Prekódovanie: Ogg Vorbis • ${currentRate.replace("k", "")} kbps"
+                    s.t(
+                        "Originál / FLAC na Wi-Fi • Na mobilných dátach MP3 ($kbps kbps)",
+                        "Original / FLAC on Wi-Fi • MP3 ($kbps kbps) on cellular",
+                        "Original / FLAC über WLAN • MP3 ($kbps kbps) über Mobilfunk",
+                        "Originál / FLAC na Wi-Fi • Na mobilních datech MP3 ($kbps kbps)"
+                    )
+                isRawOriginal -> s.t(
+                    "Originál / FLAC (Bez straty kvality – Direct Play)",
+                    "Original / FLAC (Lossless Direct Play)",
+                    "Original / FLAC (Verlustfrei – Direct Play)",
+                    "Originál / FLAC (Bezztrátový Direct Play)"
+                )
+                uiState.backendCodec == "MP3 (LAME)" -> s.t(
+                    "Prekódovanie: MP3 • $kbps kbps",
+                    "Transcoding: MP3 • $kbps kbps",
+                    "Transkodierung: MP3 • $kbps kbps",
+                    "Překódování: MP3 • $kbps kbps"
+                )
+                uiState.backendCodec == "Opus (libopus)" -> s.t(
+                    "Prekódovanie: Opus • $kbps kbps",
+                    "Transcoding: Opus • $kbps kbps",
+                    "Transkodierung: Opus • $kbps kbps",
+                    "Překódování: Opus • $kbps kbps"
+                )
+                else -> s.t(
+                    "Prekódovanie: Ogg Vorbis • $kbps kbps",
+                    "Transcoding: Ogg Vorbis • $kbps kbps",
+                    "Transkodierung: Ogg Vorbis • $kbps kbps",
+                    "Překódování: Ogg Vorbis • $kbps kbps"
+                )
             }
             val hasPlayingTrack = uiState.currentTrack.id.isNotBlank()
-            val sourceSuffix = uiState.currentTrack.suffix.uppercase(Locale.ROOT).ifBlank { "NEZNÁMY" }
+            val sourceSuffix = uiState.currentTrack.suffix.uppercase(Locale.ROOT).ifBlank {
+                s.t("NEZNÁMY", "UNKNOWN", "UNBEKANNT", "NEZNÁMÝ")
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -581,14 +639,14 @@ fun StreamingSettingsScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Kvalita zvuku (Prehrávanie zo servera)",
+                            text = s.sectionStreaming,
                             color = OnSurface,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Text(
-                        text = "PREPÍNA NAŽIVO",
+                        text = s.t("PREPÍNA NAŽIVO", "LIVE SWITCH", "LIVE-WECHSEL", "PŘEPÍNÁ ŽIVĚ"),
                         color = SecondaryFixed,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -596,7 +654,6 @@ fun StreamingSettingsScreen(
                     )
                 }
 
-                // Live Stream Monitor Box
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -611,7 +668,7 @@ fun StreamingSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "AKTÍVNY REŽIM STREAMU",
+                            text = s.t("AKTÍVNY REŽIM STREAMU", "ACTIVE STREAM MODE", "AKTIVER STREAM-MODUS", "AKTIVNÍ REŽIM STREAMU"),
                             color = SecondaryFixed,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -624,7 +681,7 @@ fun StreamingSettingsScreen(
                                 .padding(horizontal = 10.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = if (isRawOriginal) "ORIGINÁL (FLAC / RAW)" else "${uiState.backendCodec.substringBefore(" ")} ${currentRate.uppercase()}",
+                                text = if (isRawOriginal) s.t("ORIGINÁL (FLAC / RAW)", "ORIGINAL (FLAC / RAW)", "ORIGINAL (FLAC / RAW)", "ORIGINÁL (FLAC / RAW)") else "${uiState.backendCodec.substringBefore(" ")} ${currentRate.uppercase()}",
                                 color = OnPrimaryContainer,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold
@@ -641,14 +698,24 @@ fun StreamingSettingsScreen(
 
                     if (hasPlayingTrack) {
                         Text(
-                            text = "Práve hrá: „${uiState.currentTrack.title}“ • Súbor na serveri: $sourceSuffix (${uiState.currentTrack.techLine.ifBlank { "štandard" }})",
+                            text = s.t(
+                                "Práve hrá: „${uiState.currentTrack.title}“ • Súbor na serveri: $sourceSuffix (${uiState.currentTrack.techLine.ifBlank { "štandard" }})",
+                                "Now playing: \"${uiState.currentTrack.title}\" • Server file: $sourceSuffix (${uiState.currentTrack.techLine.ifBlank { "standard" }})",
+                                "Läuft gerade: „${uiState.currentTrack.title}“ • Server-Datei: $sourceSuffix (${uiState.currentTrack.techLine.ifBlank { "Standard" }})",
+                                "Právě hraje: „${uiState.currentTrack.title}“ • Soubor na serveru: $sourceSuffix (${uiState.currentTrack.techLine.ifBlank { "standard" }})"
+                            ),
                             color = OnSurfaceVariant,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
                         )
                         if (sourceSuffix == "MP3" && isRawOriginal) {
                             Text(
-                                text = "ℹ️ Táto skladba je na tvojom serveri uložená ako MP3. Prepnutie na FLAC nemôže zvýšiť kvalitu súboru, ktorý už je v MP3.",
+                                text = s.t(
+                                    "ℹ️ Táto skladba je na serveri uložená ako MP3. Prepnutie na FLAC nemôže zvýšiť kvalitu pôvodného MP3 súboru.",
+                                    "ℹ️ This track is stored as MP3 on your server. Direct Play streams the original file without upscaling.",
+                                    "ℹ️ Dieser Titel ist auf dem Server als MP3 gespeichert. Direct Play streamt die Originaldatei unverändert.",
+                                    "ℹ️ Tato skladba je na serveru uložena jako MP3. Přepnutí na FLAC nemůže zvýšit kvalitu původního MP3 souboru."
+                                ),
                                 color = SecondaryFixed,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -657,14 +724,18 @@ fun StreamingSettingsScreen(
                         }
                     } else {
                         Text(
-                            text = "Keď pustíš skladbu a klikneš na ľubovoľnú kvalitu nižšie, zvuk sa okamžite prepne počas hrania.",
+                            text = s.t(
+                                "Keď pustíš skladbu a klikneš na ľubovoľnú kvalitu nižšie, zvuk sa okamžite prepne počas hrania.",
+                                "Selecting any quality preset below switches the stream live while playing.",
+                                "Wenn du unten eine Qualität auswählst, wird der Stream live während der Wiedergabe umgeschaltet.",
+                                "Když pustíš skladbu a klikneš na libovolnou kvalitu níže, zvuk se okamžitě přepne během přehrávání."
+                            ),
                             color = OnSurfaceVariant,
                             fontSize = 11.sp
                         )
                     }
                 }
 
-                // 4 Simple One-Click Quality Presets
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -674,7 +745,7 @@ fun StreamingSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Vyber si kvalitu jedným kliknutím:",
+                        text = s.t("Vyber si kvalitu jedným kliknutím:", "Choose quality with one tap:", "Qualität mit einem Tipp wählen:", "Vyber si kvalitu jedním kliknutím:"),
                         color = OnSurface,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
@@ -682,29 +753,29 @@ fun StreamingSettingsScreen(
 
                     val presets = listOf(
                         Triple(
-                            "ORIGINÁL / FLAC (Bez straty kvality)",
-                            "Odporúčané pre TV a Wi-Fi • Posiela presne pôvodný súbor zo servera bez kompresie",
+                            s.t("ORIGINÁL / FLAC (Bez straty kvality)", "ORIGINAL / FLAC (Lossless)", "ORIGINAL / FLAC (Verlustfrei)", "ORIGINÁL / FLAC (Bezztrátově)"),
+                            s.t("Odporúčané pre TV a Wi-Fi • Pôvodný súbor zo servera bez kompresie", "Recommended for Wi-Fi & TV • Streams original file untouched", "Empfohlen für WLAN & TV • Originaldatei ohne Kompression", "Doporučeno pro TV a Wi-Fi • Původní soubor bez komprese"),
                             isRawOriginal
                         ) to {
                             onSelectQualityPreset("FLAC Stream", currentRate)
                         },
                         Triple(
-                            "Vysoká kvalita (MP3 • 320 kbps)",
-                            "Čistý zvuk a plná kompatibilita • Menšia veľkosť dát ako pri FLAC",
+                            s.t("Vysoká kvalita (MP3 • 320 kbps)", "High Quality (MP3 • 320 kbps)", "Hohe Qualität (MP3 • 320 kbps)", "Vysoká kvalita (MP3 • 320 kbps)"),
+                            s.t("Čistý zvuk a plná kompatibilita • Menšia veľkosť dát ako pri FLAC", "Crisp audio & wide compatibility • Smaller size than FLAC", "Klarer Klang & volle Kompatibilität • Weniger Daten als FLAC", "Čistý zvuk a plná kompatibilita • Menší objem dat než FLAC"),
                             !isRawOriginal && uiState.backendCodec == "MP3 (LAME)" && currentRate == "320k"
                         ) to {
                             onSelectQualityPreset("MP3 (LAME)", "320k")
                         },
                         Triple(
-                            "Štandardná kvalita (MP3 • 128 kbps)",
-                            "Ideálne na mobilné dáta alebo bežné Bluetooth reproduktory",
+                            s.t("Štandardná kvalita (MP3 • 128 kbps)", "Standard Quality (MP3 • 128 kbps)", "Standardqualität (MP3 • 128 kbps)", "Standardní kvalita (MP3 • 128 kbps)"),
+                            s.t("Ideálne na mobilné dáta alebo bežné Bluetooth reproduktory", "Ideal for mobile data or everyday Bluetooth speakers", "Ideal für mobile Daten oder Bluetooth-Lautsprecher", "Ideální pro mobilní data nebo Bluetooth reproduktory"),
                             !isRawOriginal && uiState.backendCodec == "MP3 (LAME)" && currentRate == "128k"
                         ) to {
                             onSelectQualityPreset("MP3 (LAME)", "128k")
                         },
                         Triple(
-                            "Nízka kvalita / Test rozdielu (MP3 • 64 kbps)",
-                            "Maximálna úspora dát • Ideálne ak chceš hneď ušami počuť rozdiel oproti Originálu",
+                            s.t("Nízka kvalita / Úspora dát (MP3 • 64 kbps)", "Data Saver (MP3 • 64 kbps)", "Datensparmodus (MP3 • 64 kbps)", "Nízká kvalita / Úspora dat (MP3 • 64 kbps)"),
+                            s.t("Maximálna úspora dát na slabom mobilnom signále", "Maximum data savings on weak cellular connections", "Maximale Dateneinsparung bei schwachem Mobilfunknetz", "Maximální úspora dat při slabém mobilním signálu"),
                             !isRawOriginal && currentRate == "64k"
                         ) to {
                             onSelectQualityPreset("MP3 (LAME)", "64k")
@@ -748,7 +819,6 @@ fun StreamingSettingsScreen(
                         }
                     }
 
-                    // Mobile Data Saver Switch
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -772,13 +842,13 @@ fun StreamingSettingsScreen(
                             )
                             Column {
                                 Text(
-                                    text = "Automaticky šetriť mobilné dáta mimo Wi-Fi",
+                                    text = s.t("Automaticky šetriť mobilné dáta mimo Wi-Fi", "Auto-save mobile data off Wi-Fi", "Mobile Daten außerhalb von WLAN sparen", "Automaticky šetřit mobilní data mimo Wi-Fi"),
                                     color = OnSurface,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Keď nie si na Wi-Fi, automaticky prepne stream na MP3 podľa zvoleného dátového toku",
+                                    text = s.t("Mimo Wi-Fi automaticky prepne stream na MP3", "Switches to MP3 automatically on cellular", "Wechselt im Mobilfunknetz automatisch zu MP3", "Mimo Wi-Fi automaticky přepne stream na MP3"),
                                     color = OnSurfaceVariant,
                                     fontSize = 11.sp
                                 )
@@ -800,7 +870,7 @@ fun StreamingSettingsScreen(
             }
         }
 
-        // Section 2: Manuálny výber formátu a dátového toku (ak si chceš nastaviť vlastný kodek)
+        // Section 2: Manual Codec & Bitrate
         if (!uiState.isSimpleMode) {
             item {
                 Column(
@@ -822,7 +892,7 @@ fun StreamingSettingsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Ručné nastavenie formátu a dátového toku (kbps)",
+                            text = s.t("Ručné nastavenie formátu a dátového toku (kbps)", "Manual Codec & Bitrate (kbps)", "Manuelle Codec- & Bitraten-Auswahl", "Ruční nastavení formátu a datového toku (kbps)"),
                             color = OnSurface,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -834,15 +904,15 @@ fun StreamingSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CodecRadioCard(
-                            title = "Originál (FLAC)",
-                            subtitle = "Bez kompresie",
+                            title = s.t("Originál (FLAC)", "Original (FLAC)", "Original (FLAC)", "Originál (FLAC)"),
+                            subtitle = s.t("Bez kompresie", "Uncompressed", "Unkomprimiert", "Bez komprese"),
                             selected = uiState.backendCodec == "FLAC Stream",
                             onClick = { onSelectBackendCodec("FLAC Stream") },
                             modifier = Modifier.weight(1f)
                         )
                         CodecRadioCard(
                             title = "MP3 (LAME)",
-                            subtitle = "Najlepšia podpora",
+                            subtitle = s.t("Najlepšia podpora", "Best compatibility", "Beste Kompatibilität", "Nejlepší podpora"),
                             selected = uiState.backendCodec == "MP3 (LAME)",
                             onClick = { onSelectBackendCodec("MP3 (LAME)") },
                             modifier = Modifier.weight(1f)
@@ -855,14 +925,14 @@ fun StreamingSettingsScreen(
                     ) {
                         CodecRadioCard(
                             title = "Opus",
-                            subtitle = "Moderná kompresia",
+                            subtitle = s.t("Moderná kompresia", "Modern codec", "Moderner Codec", "Moderní komprese"),
                             selected = uiState.backendCodec == "Opus (libopus)",
                             onClick = { onSelectBackendCodec("Opus (libopus)") },
                             modifier = Modifier.weight(1f)
                         )
                         CodecRadioCard(
                             title = "Ogg Vorbis",
-                            subtitle = "Alternatívny formát",
+                            subtitle = s.t("Alternatívny formát", "Alternative format", "Alternatives Format", "Alternativní formát"),
                             selected = uiState.backendCodec == "Ogg Vorbis",
                             onClick = { onSelectBackendCodec("Ogg Vorbis") },
                             modifier = Modifier.weight(1f)
@@ -870,7 +940,7 @@ fun StreamingSettingsScreen(
                     }
 
                     Text(
-                        text = "Dátový tok pri prekódovaní (MP3 / Opus / Ogg):",
+                        text = s.t("Dátový tok pri prekódovaní (MP3 / Opus / Ogg):", "Transcoding target bitrate (MP3 / Opus / Ogg):", "Ziel-Bitrate beim Transkodieren (MP3 / Opus / Ogg):", "Datový tok při překódování (MP3 / Opus / Ogg):"),
                         color = OnSurfaceVariant,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -908,63 +978,51 @@ fun StreamingSettingsScreen(
             }
         }
 
-        // Section 3: Čo nastaviť v Navidrome a prečo niekedy nepočuť rozdiel (Praktické vysvetlenie)
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(SurfaceContainerLow)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Section 3: Navidrome Info
+        if (!uiState.isSimpleMode) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SurfaceContainerLow)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = SecondaryFixed,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = SecondaryFixed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = s.t("Tipy pre Navidrome transkódovanie", "Navidrome Transcoding Tips", "Tipps für Navidrome-Transkodierung", "Tipy pro Navidrome překódování"),
+                            color = OnSurface,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     Text(
-                        text = "Čo nastaviť v Navidrome & prečo nepočuť rozdiel?",
-                        color = OnSurface,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+                        text = s.t(
+                            "• V režime „Originál / FLAC“ nie je v Navidrome potrebné nič nastavovať.\n• Pre zmenšenie dát cez MP3/Opus zapni v Navidrome webovom rozhraní (Prehrávače → SoundWave) požadovaný profil transkódovania.",
+                            "• In Original / FLAC mode no extra Navidrome setup is needed.\n• To transcode FLAC to MP3/Opus, enable transcoding in Navidrome Web UI under Players → SoundWave.",
+                            "• Im Modus „Original / FLAC“ ist in Navidrome keine zusätzliche Einrichtung nötig.\n• Um FLAC in MP3/Opus umzuwandeln, aktiviere Transkodierung in Navidrome unter Player → SoundWave.",
+                            "• V režimu „Originál / FLAC“ není v Navidrome potřeba nic nastavovat.\n• Pro transkódování do MP3/Opus povol překódování ve webovém rozhraní Navidrome (Přehrávače → SoundWave)."
+                        ),
+                        color = OnSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
                     )
                 }
-
-                Text(
-                    text = "1. Záleží na tom, v čom je skladba uložená na serveri:\n" +
-                        "Ak je pesnička na tvojom disku uložená ako MP3 (napr. 192 alebo 320 kbps), prepnutie na FLAC z nej neurobí štúdiové FLAC. Hore v rámčeku vždy vidíš, či je súbor na serveri skutočne FLAC alebo MP3.",
-                    color = OnSurfaceVariant,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-
-                Text(
-                    text = "2. Rozdiel medzi FLAC a MP3 320 kbps:\n" +
-                        "Na reproduktoroch TV alebo cez Bluetooth slúchadlá (ktoré zvuk samé komprimujú) je rozdiel medzi FLAC a MP3 320 kbps takmer nepočuteľný. Ak si chceš overiť, že prepínanie kvality funguje, prepni vyššie na „Nízka kvalita (64 kbps)“ – rozdiel vo výškach a čineloch budeš počuť okamžite.",
-                    color = OnSurfaceVariant,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-
-                Text(
-                    text = "3. Treba niečo nastaviť v Navidrome?\n" +
-                        "• Ak počúvaš v režime „Originál / FLAC“, v Navidrome netreba nastavovať vôbec nič.\n" +
-                        "• Ak chceš, aby Navidrome naozaj prekódoval FLAC súbory na menšie MP3/Opus, otvor svoj Navidrome cez webový prehliadač -> klikni vpravo hore na ikonu používateľa -> Prehrávače (Players) -> nájdi „SoundWave“ a nastav Prekódovanie (Transcoding) na „mp3“.",
-                    color = OnSurface,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    lineHeight = 17.sp
-                )
             }
         }
 
-        // Section 4: Vyrovnávanie hlasitosti (ReplayGain)
+        // Section 4: ReplayGain
         item {
             Column(
                 modifier = Modifier
@@ -981,13 +1039,18 @@ fun StreamingSettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Vyrovnávanie hlasitosti (ReplayGain)",
+                            text = s.t("Vyrovnávanie hlasitosti (ReplayGain)", "Volume Normalization (ReplayGain)", "Lautstärke-Anpassung (ReplayGain)", "Vyrovnávání hlasitosti (ReplayGain)"),
                             color = OnSurface,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Automaticky vyrovná hlasitosť medzi staršími (tichšími) a novšími (hlasnejšími) skladbami",
+                            text = s.t(
+                                "Automaticky vyrovná hlasitosť medzi tichšími a hlasnejšími skladbami",
+                                "Automatically balances volume between quieter and louder tracks",
+                                "Gleicht die Lautstärke zwischen leiseren und lauteren Titeln automatisch an",
+                                "Automaticky vyrovná hlasitost mezi tiššími a hlasitějšími skladbami"
+                            ),
                             color = OnSurfaceVariant,
                             fontSize = 11.sp,
                             lineHeight = 15.sp
@@ -1045,7 +1108,7 @@ fun StreamingSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Doladenie hlasitosti (Pre-amp)",
+                            text = s.t("Doladenie hlasitosti (Pre-amp)", "Pre-amp gain", "Vorverstärkung (Pre-Amp)", "Doladění hlasitosti (Pre-amp)"),
                             color = OnSurfaceVariant,
                             fontSize = 12.sp
                         )
@@ -1072,7 +1135,7 @@ fun StreamingSettingsScreen(
             }
         }
 
-        // Section 5: Vyrovnávacia pamäť & Stiahnuté skladby
+        // Section 5: Storage & Cache
         item {
             Column(
                 modifier = Modifier
@@ -1083,13 +1146,12 @@ fun StreamingSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Úložisko a vyrovnávacia pamäť",
+                    text = s.sectionOffline,
                     color = OnSurface,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
 
-                // Proactive ahead-of-time buffering switch for car & dead-zone resilience
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1102,16 +1164,41 @@ fun StreamingSettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Prednačítanie skladieb do pamäte (Do auta)",
+                            text = s.t(
+                                "Prednačítanie skladieb do pamäte (Do auta)",
+                                "Preload upcoming tracks into cache (Car mode)",
+                                "Nächste Titel im Voraus cachen (Auto-Modus)",
+                                "Přednačítání skladeb do paměti (Do auta)"
+                            ),
                             color = OnSurface,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         val prefetchStatusText = when {
-                            !uiState.prefetchNextTracksEnabled -> "Vypnuté – sťahuje sa len aktuálny kúsok skladby"
-                            uiState.isPrefetching -> "Prednačítavam ďalšie skladby do pamäte… (${uiState.cachedAheadCount} hotových)"
-                            uiState.cachedAheadCount > 0 -> "Pripravené dopredu v pamäti: ${uiState.cachedAheadCount} skladby"
-                            else -> "Sťahuje aktuálnu a nasledujúce 2 skladby dopredu proti výpadkom v tuneloch"
+                            !uiState.prefetchNextTracksEnabled -> s.t(
+                                "Vypnuté – sťahuje sa len aktuálna skladba",
+                                "Off – buffers only the current track",
+                                "Aus – puffert nur den aktuellen Titel",
+                                "Vypnuto – stahuje se jen aktuální skladba"
+                            )
+                            uiState.isPrefetching -> s.t(
+                                "Prednačítavam ďalšie skladby do pamäte… (${uiState.cachedAheadCount} hotových)",
+                                "Caching upcoming tracks… (${uiState.cachedAheadCount} ready)",
+                                "Nächste Titel werden zwischengespeichert… (${uiState.cachedAheadCount} bereit)",
+                                "Přednačítám další skladby do paměti… (${uiState.cachedAheadCount} hotových)"
+                            )
+                            uiState.cachedAheadCount > 0 -> s.t(
+                                "Pripravené dopredu v pamäti: ${uiState.cachedAheadCount}",
+                                "Ready ahead in cache: ${uiState.cachedAheadCount}",
+                                "Im Voraus zwischengespeichert: ${uiState.cachedAheadCount}",
+                                "Připraveno dopředu v paměti: ${uiState.cachedAheadCount}"
+                            )
+                            else -> s.t(
+                                "Sťahuje aktuálnu a nasledujúce 2 skladby dopredu proti výpadkom signálu",
+                                "Caches current + next 2 tracks ahead for dead zones & tunnels",
+                                "Speichert aktuellen + 2 nächste Titel vorab für Funklöcher & Tunnel",
+                                "Stahuje aktuální a následující 2 skladby dopředu proti výpadkům signálu"
+                            )
                         }
                         Text(
                             text = prefetchStatusText,
@@ -1157,7 +1244,7 @@ fun StreamingSettingsScreen(
                         )
                         Column {
                             Text(
-                                text = "Vymazať dočasnú vyrovnávaciu pamäť",
+                                text = s.t("Vymazať dočasnú vyrovnávaciu pamäť", "Clear temporary stream cache", "Temporären Stream-Cache leeren", "Vymazat dočasnou mezipaměť"),
                                 color = OnSurface,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1202,13 +1289,18 @@ fun StreamingSettingsScreen(
                         )
                         Column {
                             Text(
-                                text = "Vymazať stiahnuté offline skladby",
+                                text = s.t("Vymazať stiahnuté offline skladby", "Delete downloaded offline tracks", "Heruntergeladene Offline-Titel löschen", "Vymazat stažené offline skladby"),
                                 color = OnSurface,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${uiState.downloadedTracks.size} skladieb zaberá ${uiState.downloadedSizeText}",
+                                text = s.t(
+                                    "${uiState.downloadedTracks.size} skladieb zaberá ${uiState.downloadedSizeText}",
+                                    "${uiState.downloadedTracks.size} tracks using ${uiState.downloadedSizeText}",
+                                    "${uiState.downloadedTracks.size} Titel belegen ${uiState.downloadedSizeText}",
+                                    "${uiState.downloadedTracks.size} skladeb zabírá ${uiState.downloadedSizeText}"
+                                ),
                                 color = Outline,
                                 fontSize = 11.sp
                             )
@@ -1225,7 +1317,7 @@ fun StreamingSettingsScreen(
             }
         }
 
-        // Section 6: Testovacie tlačidlo (Diagnostika streamu a servera)
+        // Section 6: Diagnostics Button
         item {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(
@@ -1248,7 +1340,11 @@ fun StreamingSettingsScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (uiState.isTestingDiagnostics) "Testujem spojenie a formát..." else "Otestovať čo presne posiela server (Test kvality)",
+                        text = if (uiState.isTestingDiagnostics) {
+                            s.t("Testujem spojenie a formát...", "Testing connection & stream...", "Verbindung & Stream werden getestet...", "Testuji spojení a formát...")
+                        } else {
+                            s.t("Otestovať kvalitu a pripojenie servera", "Test Server Stream & Connection", "Server-Stream & Verbindung testen", "Otestovat kvalitu a připojení serveru")
+                        },
                         color = OnPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
@@ -1276,7 +1372,7 @@ fun StreamingSettingsScreen(
             }
         }
 
-        // Section: O aplikácii SoundWave
+        // Section: About SoundWave
         item {
             Column(
                 modifier = Modifier
@@ -1297,19 +1393,29 @@ fun StreamingSettingsScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "O aplikácii SoundWave",
+                        text = s.sectionAbout,
                         color = OnSurface,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
-                    text = "Verzia ${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE}) • Pripravené pre Google TV a smartfóny",
+                    text = s.t(
+                        "Verzia ${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE}) • Pripravené pre Google TV a smartfóny",
+                        "Version ${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE}) • Ready for Google TV & smartphones",
+                        "Version ${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE}) • Für Google TV & Smartphones",
+                        "Verze ${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE}) • Připraveno pro Google TV a smartphony"
+                    ),
                     color = OnSurfaceVariant,
                     fontSize = 12.sp
                 )
                 Text(
-                    text = "Podpora Navidrome / Subsonic API v1.16.1 • Bezstratové FLAC & živé prepínanie kvality • 10-pásmový DSP ekvalizér & AutoEQ profily",
+                    text = s.t(
+                        "Navidrome / Subsonic API v1.16.1 • Bezstratové FLAC & živé prepínanie kvality • 10-pásmový DSP ekvalizér & AutoEQ",
+                        "Navidrome / Subsonic API v1.16.1 • Lossless FLAC & live quality switch • 10-band DSP EQ & AutoEQ",
+                        "Navidrome / Subsonic API v1.16.1 • Verlustfreies FLAC & Live-Qualitätswechsel • 10-Band DSP-EQ & AutoEQ",
+                        "Navidrome / Subsonic API v1.16.1 • Bezztrátové FLAC & živé přepínání kvality • 10pásmový DSP EQ & AutoEQ"
+                    ),
                     color = Outline,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
@@ -1372,8 +1478,11 @@ fun ServerLoginScreen(
     onCycleTranscodeOption: () -> Unit,
     onConnectServer: () -> Unit,
     onFillDemoServer: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onThemeModeChange: (String) -> Unit = {},
+    onLanguageChange: (String) -> Unit = {}
 ) {
+    val s = com.example.data.LocalAppStrings.current
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1382,6 +1491,102 @@ fun ServerLoginScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 60.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Quick Language & Theme Bar (available even before logging in)
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(SurfaceContainerLow)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val loginLangs = listOf(
+                        Triple("SYSTEM", "Auto", "🌐"),
+                        Triple("en", "EN", "🇬🇧"),
+                        Triple("de", "DE", "🇩🇪"),
+                        Triple("sk", "SK", "🇸🇰"),
+                        Triple("cs", "CS", "🇨🇿")
+                    )
+                    loginLangs.forEach { (code, label, flag) ->
+                        val selected = uiState.appLanguage.equals(code, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Primary.copy(alpha = 0.2f) else SurfaceContainerHigh)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) Primary else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { onLanguageChange(code) }
+                                .padding(vertical = 6.dp, horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$flag $label",
+                                color = if (selected) Primary else OnSurface,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val loginThemes = listOf(
+                        Triple("DARK", s.t("Tmavý", "Dark", "Dunkel", "Tmavý"), Icons.Default.DarkMode),
+                        Triple("LIGHT", s.t("Svetlý", "Light", "Hell", "Světlý"), Icons.Default.LightMode),
+                        Triple("AMOLED", "Amoled", Icons.Default.Brightness4),
+                        Triple("SYSTEM", s.t("Systém", "System", "System", "Systém"), Icons.Default.BrightnessAuto)
+                    )
+                    loginThemes.forEach { (mode, label, icon) ->
+                        val selected = uiState.themeMode == mode
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Primary.copy(alpha = 0.2f) else SurfaceContainerHigh)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) Primary else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { onThemeModeChange(mode) }
+                                .padding(vertical = 6.dp, horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (selected) Primary else OnSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = label,
+                                color = if (selected) Primary else OnSurface,
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Visual Hero & Vinyl Emblem
         item {
             Column(
@@ -1437,7 +1642,7 @@ fun ServerLoginScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Pripojenie k Navidrome",
+                    text = s.t("Pripojenie k Navidrome", "Connect to Navidrome", "Mit Navidrome verbinden", "Připojení k Navidrome"),
                     color = OnSurface,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -1448,7 +1653,12 @@ fun ServerLoginScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Zadajte údaje vášho osobného hudobného servera pre streamovanie bezstratového zvuku (FLAC/MP3).",
+                    text = s.t(
+                        "Zadajte údaje vášho osobného hudobného servera pre streamovanie bezstratového zvuku (FLAC/MP3).",
+                        "Enter your personal music server credentials for lossless audio streaming (FLAC/MP3).",
+                        "Gib die Zugangsdaten deines persönlichen Musikservers für verlustfreies Streaming (FLAC/MP3) ein.",
+                        "Zadejte údaje vašeho osobního hudebního serveru pro streamování bezztrátového zvuku (FLAC/MP3)."
+                    ),
                     color = OnSurfaceVariant,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -1467,7 +1677,7 @@ fun ServerLoginScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "URL Servera (Server Address)",
+                        text = s.t("URL Servera", "Server URL", "Server-URL", "URL Serveru"),
                         color = OnSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -1510,7 +1720,7 @@ fun ServerLoginScreen(
                         decorationBox = { innerTextField ->
                             if (uiState.serverUrl.isEmpty()) {
                                 Text(
-                                    text = "https://vas-server.sk:4533",
+                                    text = "https://music.example.com:4533",
                                     color = OnSurfaceVariant.copy(alpha = 0.5f),
                                     fontSize = 14.sp,
                                     fontFamily = PlusJakartaSans
@@ -1536,7 +1746,12 @@ fun ServerLoginScreen(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Podporuje SSL (HTTPS), Tailscale aj lokálnu sieť",
+                        text = s.t(
+                            "Podporuje SSL (HTTPS), Tailscale aj lokálnu sieť",
+                            "Supports SSL (HTTPS), Tailscale & local network",
+                            "Unterstützt SSL (HTTPS), Tailscale & lokales Netzwerk",
+                            "Podporuje SSL (HTTPS), Tailscale i lokální síť"
+                        ),
                         color = OnSurfaceVariant.copy(alpha = 0.8f),
                         fontSize = 12.sp
                     )
@@ -1548,7 +1763,7 @@ fun ServerLoginScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Používateľské meno",
+                    text = s.t("Používateľské meno", "Username", "Benutzername", "Uživatelské jméno"),
                     color = OnSurface,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -1582,7 +1797,7 @@ fun ServerLoginScreen(
                         decorationBox = { innerTextField ->
                             if (uiState.username.isEmpty()) {
                                 Text(
-                                    text = "Používateľské meno",
+                                    text = s.t("Používateľské meno", "Username", "Benutzername", "Uživatelské jméno"),
                                     color = OnSurfaceVariant.copy(alpha = 0.5f),
                                     fontSize = 14.sp,
                                     fontFamily = PlusJakartaSans
@@ -1607,13 +1822,13 @@ fun ServerLoginScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Heslo alebo API Token",
+                        text = s.t("Heslo alebo API Token", "Password or API Token", "Passwort oder API-Token", "Heslo nebo API Token"),
                         color = OnSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Čo je App Token?",
+                        text = s.t("Čo je App Token?", "What is App Token?", "Was ist ein Token?", "Co je App Token?"),
                         color = SecondaryFixed,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -1651,7 +1866,7 @@ fun ServerLoginScreen(
                         decorationBox = { innerTextField ->
                             if (uiState.password.isEmpty()) {
                                 Text(
-                                    text = "Heslo k vášmu účtu",
+                                    text = s.t("Heslo k vášmu účtu", "Your account password", "Dein Kontopasswort", "Heslo k vašemu účtu"),
                                     color = OnSurfaceVariant.copy(alpha = 0.5f),
                                     fontSize = 14.sp,
                                     fontFamily = PlusJakartaSans
@@ -1669,7 +1884,7 @@ fun ServerLoginScreen(
                     ) {
                         Icon(
                             imageVector = if (uiState.isPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = "Prepnúť viditeľnosť hesla",
+                            contentDescription = s.t("Prepnúť viditeľnosť hesla", "Toggle password visibility", "Passwort-Sichtbarkeit umschalten", "Přepnout viditelnost hesla"),
                             tint = OnSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
@@ -1685,7 +1900,12 @@ fun ServerLoginScreen(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "Zadaj heslo svojho Navidrome účtu. Aplikácia heslo neukladá – po úspešnom prihlásení si zapamätá len bezpečnostný token (md5 hash s náhodnou soľou).",
+                            text = s.t(
+                                "Zadaj heslo svojho Navidrome účtu. Aplikácia heslo neukladá – zapamätá si len bezpečnostný token (MD5 hash so soľou).",
+                                "Enter your Navidrome password. The app never stores your plaintext password – only a salted MD5 auth token.",
+                                "Gib dein Navidrome-Passwort ein. Die App speichert kein Klartext-Passwort – nur ein gesalzenes MD5-Token.",
+                                "Zadej heslo svého Navidrome účtu. Aplikace heslo neukládá – zapamatuje si jen bezpečnostní token (MD5 hash se solí)."
+                            ),
                             color = Secondary,
                             fontSize = 12.sp
                         )
@@ -1721,7 +1941,7 @@ fun ServerLoginScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Pokročilé nastavenia zvuku",
+                            text = s.t("Pokročilé nastavenia zvuku", "Advanced Audio Settings", "Erweiterte Audio-Einstellungen", "Pokročilá nastavení zvuku"),
                             color = OnSurface,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1749,13 +1969,13 @@ fun ServerLoginScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Offline vyrovnávacia pamäť",
+                                    text = s.t("Offline vyrovnávacia pamäť", "Offline Stream Cache", "Offline-Stream-Cache", "Offline mezipaměť"),
                                     color = OnSurface,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Ukladať práve počúvané skladby",
+                                    text = s.t("Ukladať práve počúvané skladby", "Cache recently played tracks", "Gehörte Titel zwischenspeichern", "Ukládat právě poslouchané skladby"),
                                     color = OnSurfaceVariant,
                                     fontSize = 11.sp
                                 )
@@ -1777,13 +1997,13 @@ fun ServerLoginScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Preferovať bezstratové FLAC",
+                                    text = s.t("Preferovať bezstratové FLAC", "Prefer Lossless FLAC", "Verlustfreies FLAC bevorzugen", "Preferovat bezztrátové FLAC"),
                                     color = OnSurface,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Streamovať 24-bit/96kHz bez kompresie",
+                                    text = s.t("Streamovať bez kompresie", "Stream uncompressed audio", "Unkomprimiertes Audio streamen", "Streamovat bez komprese"),
                                     color = OnSurfaceVariant,
                                     fontSize = 11.sp
                                 )
@@ -1800,7 +2020,7 @@ fun ServerLoginScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Maximálny dátový tok (Transcoding)",
+                                text = s.t("Maximálny dátový tok (Transcoding)", "Max Bitrate (Transcoding)", "Maximale Bitrate (Transkodierung)", "Maximální datový tok (Transcoding)"),
                                 color = OnSurfaceVariant,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
@@ -1864,9 +2084,9 @@ fun ServerLoginScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = when {
-                            uiState.isConnectingServer -> "Pripájam..."
-                            uiState.isServerConnectedSuccess -> "Pripojené úspešne!"
-                            else -> "Pripojiť k serveru"
+                            uiState.isConnectingServer -> s.t("Pripájam...", "Connecting...", "Verbinde...", "Připojuji...")
+                            uiState.isServerConnectedSuccess -> s.t("Pripojené úspešne!", "Connected!", "Verbunden!", "Připojeno úspěšně!")
+                            else -> s.t("Pripojiť k serveru", "Connect to Server", "Mit Server verbinden", "Připojit k serveru")
                         },
                         color = btnFg,
                         fontSize = 16.sp,
@@ -1879,7 +2099,7 @@ fun ServerLoginScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
-                        text = "Vyskúšať demo server",
+                        text = s.t("Vyskúšať demo server", "Try demo server", "Demo-Server testen", "Vyzkoušet demo server"),
                         color = OnSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1896,7 +2116,7 @@ fun ServerLoginScreen(
                             .background(SurfaceContainerHighest)
                     )
                     Text(
-                        text = "Pomocník",
+                        text = s.t("Pomocník", "Help", "Hilfe", "Nápověda"),
                         color = OnSurfaceVariant,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1920,7 +2140,6 @@ fun ServerLoginScreen(
                     )
                 }
 
-                // Live connection status pill
                 AnimatedVisibility(visible = uiState.isConnectingServer || uiState.isServerConnectedSuccess) {
                     Row(
                         modifier = Modifier
@@ -1940,9 +2159,9 @@ fun ServerLoginScreen(
                         Column {
                             Text(
                                 text = if (uiState.isServerConnectedSuccess) {
-                                    "Prihlásenie overené"
+                                    s.t("Prihlásenie overené", "Login verified", "Anmeldung bestätigt", "Přihlášení ověřeno")
                                 } else {
-                                    "Overujem prihlásenie na serveri..."
+                                    s.t("Overujem prihlásenie na serveri...", "Verifying credentials...", "Überprüfe Zugangsdaten...", "Ověřuji přihlášení na serveru...")
                                 },
                                 color = OnSurface,
                                 fontSize = 11.sp,
@@ -1958,7 +2177,7 @@ fun ServerLoginScreen(
                                         }
                                     }
                                 } else {
-                                    "Čakám na odpoveď servera…"
+                                    s.t("Čakám na odpoveď servera…", "Waiting for server response…", "Warte auf Serverantwort…", "Čekám na odpověď serveru…")
                                 },
                                 color = OnSurfaceVariant,
                                 fontSize = 12.sp
@@ -1969,7 +2188,7 @@ fun ServerLoginScreen(
             }
         }
 
-        // Security End-to-End Footnote
+        // Security Footnote
         item {
             Row(
                 modifier = Modifier
@@ -1989,7 +2208,12 @@ fun ServerLoginScreen(
                         .size(18.dp)
                 )
                 Text(
-                    text = "Heslo sa neukladá. Aplikácia si zapamätá len prihlasovací token (md5 hash s náhodnou soľou) v súkromnom úložisku aplikácie, ktoré je vylúčené zo zálohovania. Komunikuje výhradne s adresou tvojho servera. Poznámka: http:// spojenie nie je šifrované – v domácej sieti alebo cez Tailscale je to bežné, mimo nej používaj https://.",
+                    text = s.t(
+                        "Heslo sa neukladá. Aplikácia si zapamätá len prihlasovací token (MD5 hash so soľou) v súkromnom úložisku. Komunikuje výhradne s tvojím serverom.",
+                        "Your password is never stored. Only a salted MD5 auth token is saved in private app storage. SoundWave communicates exclusively with your server.",
+                        "Dein Passwort wird nie gespeichert. Nur ein gesalzenes MD5-Token wird lokal im privaten App-Speicher abgelegt. SoundWave kommuniziert ausschließlich mit deinem Server.",
+                        "Heslo se neukládá. Aplikace si zapamatuje jen přihlašovací token (MD5 hash se solí) v soukromém úložišti. Komunikuje výhradně s tvým serverem."
+                    ),
                     color = OnSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
@@ -2010,7 +2234,7 @@ fun ServerLoginScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Odhlásiť sa a zabudnúť server",
+                        text = s.t("Odhlásiť sa a zabudnúť server", "Sign out & forget server", "Abmelden & Server vergessen", "Odhlásit se a zapomenout server"),
                         color = OnSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold

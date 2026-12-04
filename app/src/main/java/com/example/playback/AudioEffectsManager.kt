@@ -36,6 +36,7 @@ object AudioEffectsManager {
 
     private var dynamicsProcessingHandle: Any? = null
     private var dynamicsUnsupportedForSession: Boolean = false
+    private var isTvOutput: Boolean = false
     private var equalizer: Equalizer? = null
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
@@ -55,6 +56,21 @@ object AudioEffectsManager {
     private var activeAlbumRgDb: Float? = null
 
     private var playerVolumeListener: ((Float) -> Unit)? = null
+
+    @Synchronized
+    fun setTvOutput(isTv: Boolean) {
+        if (isTvOutput != isTv) {
+            isTvOutput = isTv
+            if (isTv && dynamicsProcessingHandle != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    dynamicsProcessingHandle?.let { DynamicsProcessingBridge.release(it) }
+                }
+                dynamicsProcessingHandle = null
+            }
+            syncDspAttachment()
+            notifyPlayerVolume()
+        }
+    }
 
     @Synchronized
     fun setPlayerVolumeListener(listener: ((Float) -> Unit)?) {
@@ -83,7 +99,7 @@ object AudioEffectsManager {
     @Synchronized
     fun activeEngineLabel(): String = when {
         dynamicsProcessingHandle != null -> "10-pásmový DynamicsProcessing DSP"
-        equalizer != null || loudnessEnhancer != null || virtualizer != null -> "Hardvérový EQ (Fallback)"
+        equalizer != null || loudnessEnhancer != null || virtualizer != null -> "Hardvérový EQ (TV / HDMI kompatibilný)"
         else -> "Priamy čistý výstup (Bypass)"
     }
 
@@ -139,7 +155,11 @@ object AudioEffectsManager {
     }
 
     private fun ensureEngineAttached(audioSessionId: Int) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !dynamicsUnsupportedForSession) {
+        // On Android TV / Google TV, OEM HDMI/ARC/eARC/SPDIF audio HALs frequently construct
+        // DynamicsProcessing without throwing an exception, yet output complete silence (0 PCM)
+        // when DynamicsProcessing is enabled on the session. On TV we always route through the
+        // hardware Equalizer fallback, which works reliably across all TV audio outputs.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !dynamicsUnsupportedForSession && !isTvOutput) {
             if (dynamicsProcessingHandle == null) {
                 val created = DynamicsProcessingBridge.tryCreate(audioSessionId)
                 if (created != null) {
@@ -152,7 +172,7 @@ object AudioEffectsManager {
             }
         }
 
-        // Legacy fallback when API < 28 or OEM HAL rejects DynamicsProcessing
+        // Fallback when API < 28, on Android TV, or when OEM HAL rejects DynamicsProcessing
         if (dynamicsProcessingHandle == null) {
             if (equalizer == null && masterEnabled) {
                 try {
@@ -163,11 +183,15 @@ object AudioEffectsManager {
             } else if (!masterEnabled) {
                 releaseEqualizerOnly()
             }
-            ensureFallbackLoudnessIfNeeded(audioSessionId)
+            if (!isTvOutput) {
+                ensureFallbackLoudnessIfNeeded(audioSessionId)
+            } else {
+                releaseLoudnessOnly()
+            }
         }
 
-        // Lazy Virtualizer only when explicitly turned on
-        if (masterEnabled && spatialEnabled) {
+        // Lazy Virtualizer only when explicitly turned on (disabled on TV HDMI to avoid mute bugs)
+        if (masterEnabled && spatialEnabled && !isTvOutput) {
             if (virtualizer == null) {
                 try {
                     @Suppress("DEPRECATION")
@@ -497,6 +521,7 @@ object AudioEffectsManager {
     internal fun resetForTest() {
         releaseEffects()
         dynamicsUnsupportedForSession = false
+        isTvOutput = false
         currentAudioSessionId = C.AUDIO_SESSION_ID_UNSET
         masterEnabled = true
         bandLevels = List(10) { 0f }

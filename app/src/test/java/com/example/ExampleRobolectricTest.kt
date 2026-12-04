@@ -80,13 +80,29 @@ class ExampleRobolectricTest {
   fun `multi-language localization bundles provide valid translations`() {
     val sk = com.example.data.AppStrings.forLanguage("sk")
     val en = com.example.data.AppStrings.forLanguage("en")
+    val de = com.example.data.AppStrings.forLanguage("de")
     val cs = com.example.data.AppStrings.forLanguage("cs")
+    val fallback = com.example.data.AppStrings.forLanguage("SYSTEM", systemLocaleOverride = "fr")
 
     assertEquals("Domov", sk.navHome)
     assertEquals("Home", en.navHome)
+    assertEquals("Start", de.navHome)
     assertEquals("Domů", cs.navHome)
+    assertEquals("Home", fallback.navHome)
 
     assertEquals("Nastavení", cs.navSettings)
+    assertEquals("Einstellungen", de.navSettings)
+    assertEquals("Alle", de.localizeChip("Všetko"))
+    assertEquals("All", en.localizeChip("Všetko"))
+
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.ui.SoundWaveViewModel(app)
+    vm.setAppLanguage("de")
+    assertEquals("de", vm.uiState.value.appLanguage)
+    assertEquals("Einstellungen", vm.uiState.value.strings.navSettings)
+    vm.setAppLanguage("en")
+    assertEquals("en", vm.uiState.value.appLanguage)
+    assertEquals("Settings", vm.uiState.value.strings.navSettings)
   }
 
   @Test
@@ -170,6 +186,11 @@ class ExampleRobolectricTest {
       assertTrue(subEff[0] > subEff[1] && subEff[1] > subEff[2] && subEff[2] > 0.5f)
       assertEquals(0f, subEff[3], 0.001f)
       assertEquals(0f, subEff[5], 0.001f)
+
+      // On Android TV output, DynamicsProcessing is bypassed so HDMI/ARC HALs never mute audio
+      fx.setTvOutput(true)
+      fx.attachAudioSession(42)
+      assertFalse(fx.activeEngineLabel().contains("DynamicsProcessing"))
     } finally {
       fx.resetForTest()
     }
@@ -217,8 +238,10 @@ class ExampleRobolectricTest {
     bus.resetLevels()
     try {
       assertEquals(com.example.playback.AudioMeterBus.VU_MIN_DB, bus.rmsToVuDb(0f), 0.001f)
-      assertEquals(0f, bus.rmsToVuDb(0.199526f), 0.1f) // -14 dBFS = 0 VU
+      assertEquals(0f, bus.rmsToVuDb(0.375837f), 0.1f) // -8.5 dBFS = 0 VU
+      assertEquals(-5.5f, bus.rmsToVuDb(0.199526f), 0.15f) // -14 dBFS = -5.5 VU
       assertTrue(bus.rmsToVuDb(2.0f) <= com.example.playback.AudioMeterBus.VU_MAX_DB + 0.51f)
+      assertEquals(11, com.example.ui.components.TvVisualizerMode.entries.size)
 
       val testBands = FloatArray(16) { idx -> (idx + 1) / 20f }
       bus.publish(leftRms = 0.2f, rightRms = 0.1f, leftPeak = 0.85f, rightPeak = 0.4f, bands16 = testBands)

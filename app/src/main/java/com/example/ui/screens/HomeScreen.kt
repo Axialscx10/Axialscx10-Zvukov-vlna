@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AlbumItem
+import com.example.data.LocalAppStrings
 import com.example.data.PlaylistItem
 import com.example.data.TrackItem
 import com.example.ui.SoundWaveUiState
@@ -86,6 +87,7 @@ fun HomeScreen(
     onRetry: () -> Unit,
     onTrackMenu: (TrackItem) -> Unit = {}
 ) {
+    val s = LocalAppStrings.current
     val filters = remember(uiState.homeGenres) { (listOf("Všetko") + uiState.homeGenres).distinct() }
     val distinctPlaylists = remember(uiState.libraryPlaylists) { uiState.libraryPlaylists.distinctBy { it.id } }
     val hasContent = uiState.homeQuickPicks.isNotEmpty() ||
@@ -123,7 +125,7 @@ fun HomeScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = filter,
+                                text = s.localizeChip(filter),
                                 color = OnSurface,
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
@@ -145,10 +147,20 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     val message = when {
-                        !uiState.isLoggedIn -> "Pripoj aplikáciu k svojmu Navidrome serveru a uvidíš tu svoju hudbu."
-                        uiState.homeLoading -> "Načítavam knižnicu…"
+                        !uiState.isLoggedIn -> s.t(
+                            "Pripoj aplikáciu k svojmu Navidrome serveru a uvidíš tu svoju hudbu.",
+                            "Connect the app to your Navidrome server to see your music here.",
+                            "Verbinde die App mit deinem Navidrome-Server, um deine Musik hier zu sehen.",
+                            "Připoj aplikaci ke svému Navidrome serveru a uvidíš tu svou hudbu."
+                        )
+                        uiState.homeLoading -> s.t("Načítavam knižnicu…", "Loading library…", "Mediathek wird geladen…", "Načítám knihovnu…")
                         uiState.homeError != null -> uiState.homeError
-                        else -> "Knižnica je zatiaľ prázdna. Skontroluj, či má server naskenované skladby."
+                        else -> s.t(
+                            "Knižnica je zatiaľ prázdna. Skontroluj, či má server naskenované skladby.",
+                            "Your library is currently empty. Make sure your server has scanned songs.",
+                            "Deine Mediathek ist noch leer. Prüfe, ob dein Server Titel gescannt hat.",
+                            "Knihovna je zatím prázdná. Zkontroluj, zda má server naskenované skladby."
+                        )
                     }
                     Text(
                         text = message ?: "",
@@ -156,9 +168,15 @@ fun HomeScreen(
                         fontSize = 14.sp
                     )
                     if (!uiState.isLoggedIn) {
-                        HomeActionButton(text = "Pripojiť k Navidrome", onClick = onOpenServerLogin)
+                        HomeActionButton(
+                            text = s.t("Pripojiť k Navidrome", "Connect to Navidrome", "Mit Navidrome verbinden", "Připojit k Navidrome"),
+                            onClick = onOpenServerLogin
+                        )
                     } else if (!uiState.homeLoading) {
-                        HomeActionButton(text = "Skúsiť znova", onClick = onRetry)
+                        HomeActionButton(
+                            text = s.t("Skúsiť znova", "Try again", "Erneut versuchen", "Zkusit znovu"),
+                            onClick = onRetry
+                        )
                     }
                 }
             }
@@ -176,7 +194,7 @@ fun HomeScreen(
                 ) {
                     Column {
                         Text(
-                            text = "SPUSTIŤ RÁDIO ZO SKLADBY",
+                            text = s.t("SPUSTIŤ RÁDIO ZO SKLADBY", "START RADIO FROM A SONG", "RADIO AUS EINEM TITEL STARTEN", "SPUSTIT RÁDIO ZE SKLADBY"),
                             color = Primary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -184,7 +202,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Rýchly výber",
+                            text = s.quickPicks,
                             color = OnSurface,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
@@ -200,7 +218,7 @@ fun HomeScreen(
                             .testTag("home_play_all_btn")
                     ) {
                         Text(
-                            text = "Prehrať všetko",
+                            text = s.playAll,
                             color = OnSurface,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -232,13 +250,13 @@ fun HomeScreen(
         if (uiState.homeListenAgain.isNotEmpty()) {
             item {
                 HomeAlbumSection(
-                    kicker = "OBJAV VIAC",
+                    kicker = s.t("OBJAV VIAC", "DISCOVER MORE", "MEHR ENTDECKEN", "OBJEV VÍCE"),
                     kickerColor = Secondary,
-                    title = "Počúvať znova",
+                    title = s.t("Počúvať znova", "Listen again", "Nochmal anhören", "Poslouchat znovu"),
                     albums = uiState.homeListenAgain,
                     onAlbumClick = onAlbumClick,
                     actionIcon = Icons.AutoMirrored.Filled.ArrowForward,
-                    actionDescription = "Objavuj",
+                    actionDescription = s.navExplore,
                     onAction = onOpenExplore
                 )
             }
@@ -248,13 +266,13 @@ fun HomeScreen(
         if (uiState.homeNewest.isNotEmpty()) {
             item {
                 HomeAlbumSection(
-                    kicker = "NOVINKY V KNIŽNICI",
+                    kicker = s.t("NOVINKY V KNIŽNICI", "NEW IN LIBRARY", "NEU IN DER MEDIATHEK", "NOVINKY V KNIHOVNĚ"),
                     kickerColor = Primary,
-                    title = "Nedávno pridané",
+                    title = s.t("Nedávno pridané", "Recently added", "Zuletzt hinzugefügt", "Nedávno přidané"),
                     albums = uiState.homeNewest,
                     onAlbumClick = onAlbumClick,
                     actionIcon = Icons.AutoMirrored.Filled.ArrowForward,
-                    actionDescription = "Objavuj",
+                    actionDescription = s.navExplore,
                     onAction = onOpenExplore
                 )
             }
@@ -276,7 +294,7 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text(
-                                text = "ZO SERVERA",
+                                text = s.t("ZO SERVERA", "FROM SERVER", "VOM SERVER", "ZE SERVERU"),
                                 color = Tertiary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -284,7 +302,7 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Tvoje playlisty",
+                                text = s.t("Tvoje playlisty", "Your playlists", "Deine Playlists", "Tvoje playlisty"),
                                 color = OnSurface,
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold,
@@ -302,7 +320,7 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
-                                contentDescription = "Ekvalizér",
+                                contentDescription = s.t("Ekvalizér", "Equalizer", "Equalizer", "Ekvalizér"),
                                 tint = OnSurface,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -503,6 +521,7 @@ private fun QuickPickTrackRow(
             }
         }
 
+        val s = LocalAppStrings.current
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -515,7 +534,7 @@ private fun QuickPickTrackRow(
             ) {
                 Icon(
                     imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                    contentDescription = "Páči sa mi to",
+                    contentDescription = s.t("Páči sa mi to", "Like", "Gefällt mir", "Líbí se mi"),
                     tint = if (isLiked) Primary else OnSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -528,7 +547,7 @@ private fun QuickPickTrackRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Viac možností",
+                    contentDescription = s.t("Viac možností", "More options", "Weitere Optionen", "Více možností"),
                     tint = OnSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -542,6 +561,7 @@ private fun ListenAgainAlbumCard(
     album: AlbumItem,
     onClick: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .width(156.dp)
@@ -573,7 +593,7 @@ private fun ListenAgainAlbumCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Prehrať ${album.title}",
+                    contentDescription = s.t("Prehrať ${album.title}", "Play ${album.title}", "${album.title} abspielen", "Přehrát ${album.title}"),
                     tint = OnPrimary,
                     modifier = Modifier.size(22.dp)
                 )

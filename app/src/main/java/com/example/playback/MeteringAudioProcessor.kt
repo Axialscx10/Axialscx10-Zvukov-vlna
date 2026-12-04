@@ -48,8 +48,11 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val encodingOk = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_16BIT_BIG_ENDIAN ||
             inputAudioFormat.encoding == C.ENCODING_PCM_24BIT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_24BIT_BIG_ENDIAN ||
             inputAudioFormat.encoding == C.ENCODING_PCM_32BIT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_32BIT_BIG_ENDIAN ||
             inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         if (!encodingOk || inputAudioFormat.channelCount < 1 || inputAudioFormat.sampleRate <= 0) {
             return AudioProcessor.AudioFormat.NOT_SET
@@ -74,10 +77,19 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
+        val startPos = inputBuffer.position()
+        val endLimit = inputBuffer.limit()
         val channels = inputAudioFormat.channelCount
         val bytesPerFrame = inputAudioFormat.bytesPerFrame
         if (channels > 0 && bytesPerFrame > 0) {
-            analyzePcm(inputBuffer, channels, bytesPerFrame, inputAudioFormat.encoding)
+            try {
+                analyzePcm(inputBuffer, channels, bytesPerFrame, inputAudioFormat.encoding)
+            } catch (_: Throwable) {
+                // Never allow metering math to interrupt audio playback
+            } finally {
+                inputBuffer.limit(endLimit)
+                inputBuffer.position(startPos)
+            }
         }
 
         val out = replaceOutputBuffer(remaining)
@@ -93,13 +105,16 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
     ) {
         val startPos = buf.position()
         val endPos = buf.limit()
-        val isLittleEndian = buf.order() == ByteOrder.LITTLE_ENDIAN
-        val strideBytes = bytesPerFrame / channels
+        val isLittleEndian = buf.order() == ByteOrder.LITTLE_ENDIAN &&
+            encoding != C.ENCODING_PCM_16BIT_BIG_ENDIAN &&
+            encoding != C.ENCODING_PCM_24BIT_BIG_ENDIAN &&
+            encoding != C.ENCODING_PCM_32BIT_BIG_ENDIAN
+        val strideBytes = (bytesPerFrame / channels).coerceAtLeast(1)
 
         var pos = startPos
         while (pos + bytesPerFrame <= endPos) {
             val l = readNormalizedSample(buf, pos, encoding, isLittleEndian)
-            val r = if (channels >= 2) {
+            val r = if (channels >= 2 && pos + strideBytes < endPos) {
                 readNormalizedSample(buf, pos + strideBytes, encoding, isLittleEndian)
             } else {
                 l
@@ -131,10 +146,19 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
         isLittleEndian: Boolean
     ): Float {
         return when (encoding) {
-            C.ENCODING_PCM_16BIT -> buf.getShort(offset).toFloat() / 32768f
+            C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> {
+                val b0 = buf.get(offset).toInt() and 0xFF
+                val b1 = buf.get(offset + 1).toInt() and 0xFF
+                val s = if (isLittleEndian) ((b1 shl 8) or b0).toShort() else ((b0 shl 8) or b1).toShort()
+                s.toFloat() / 32768f
+            }
             C.ENCODING_PCM_FLOAT -> buf.getFloat(offset).coerceIn(-2f, 2f)
-            C.ENCODING_PCM_32BIT -> (buf.getInt(offset).toDouble() / 2147483648.0).toFloat()
-            C.ENCODING_PCM_24BIT -> {
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> {
+                val i = buf.getInt(offset)
+                val v = if (isLittleEndian) i else Integer.reverseBytes(i)
+                (v.toDouble() / 2147483648.0).toFloat()
+            }
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
                 val b0 = buf.get(offset).toInt() and 0xFF
                 val b1 = buf.get(offset + 1).toInt() and 0xFF
                 val b2 = buf.get(offset + 2).toInt() and 0xFF

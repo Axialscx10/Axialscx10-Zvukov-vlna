@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.HeadphoneProfile
+import com.example.data.LocalAppStrings
 import com.example.data.SoundWaveCatalog
 import com.example.playback.AudioEffectsManager
 import com.example.ui.SoundWaveUiState
@@ -136,6 +137,7 @@ fun EqualizerScreen(
     onApplyAutoEqToDsp: () -> Unit,
     onToggleMaster: (Boolean) -> Unit = {}
 ) {
+    val s = LocalAppStrings.current
     val activeCurveBands = remember(
         uiState.eqMasterEnabled,
         uiState.eqBands,
@@ -203,7 +205,7 @@ fun EqualizerScreen(
                             )
                             Column {
                                 Text(
-                                    text = "Úprava zvuku a hlasitosti",
+                                    text = s.t("Úprava zvuku a hlasitosti", "Sound & Volume Processing", "Klang- & Lautstärkebearbeitung", "Úprava zvuku a hlasitosti"),
                                     color = OnSurface,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold
@@ -227,7 +229,11 @@ fun EqualizerScreen(
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = if (uiState.eqMasterEnabled) "AKTÍVNE" else "VYPNUTÉ",
+                                    text = if (uiState.eqMasterEnabled) {
+                                        s.t("AKTÍVNE", "ACTIVE", "AKTIV", "AKTIVNÍ")
+                                    } else {
+                                        s.t("VYPNUTÉ", "OFF", "AUS", "VYPNUTO")
+                                    },
                                     color = if (uiState.eqMasterEnabled) Secondary else OnSurfaceVariant,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
@@ -247,7 +253,7 @@ fun EqualizerScreen(
                         }
                     }
 
-                    // Master Pre-amp with plain Slovak explanation
+                    // Master Pre-amp
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -272,7 +278,7 @@ fun EqualizerScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Celkové zosilnenie hlasitosti (Pre-amp)",
+                                    text = s.t("Celkové zosilnenie hlasitosti (Pre-amp)", "Master Pre-amp Gain", "Gesamtverstärkung (Pre-Amp)", "Celkové zesílení hlasitosti (Pre-amp)"),
                                     color = OnSurface,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
@@ -293,7 +299,12 @@ fun EqualizerScreen(
                         }
 
                         Text(
-                            text = "Posuň doprava (+dB) pre zosilnenie tichých skladieb. Ak pri silných basoch počuješ chrčanie reproduktora, posuň mierne doľava (-dB).",
+                            text = s.t(
+                                "Posuň doprava (+dB) pre zosilnenie tichých skladieb. Ak pri silných basoch počuješ chrčanie reproduktora, posuň mierne doľava (-dB).",
+                                "Slide right (+dB) to boost quiet tracks. If heavy bass causes speaker distortion, lower slightly (-dB).",
+                                "Nach rechts (+dB) ziehen für lautere Wiedergabe. Bei Verzerrungen durch starken Bass leicht nach links (-dB) stellen.",
+                                "Posuň doprava (+dB) pro zesílení tichých skladeb. Pokud při silných basech slyšíš chrčení, posuň mírně doleva (-dB)."
+                            ),
                             color = OnSurfaceVariant,
                             fontSize = 11.sp,
                             lineHeight = 15.sp
@@ -315,9 +326,9 @@ fun EqualizerScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("-12 dB (Stlmiť proti chrčaniu)", color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text("0 dB (Normál)", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                            Text("+12 dB (Zosilniť)", color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(s.t("-12 dB (Stlmiť proti chrčaniu)", "-12 dB (Prevent clipping)", "-12 dB (Clip-Schutz)", "-12 dB (Ztlumit)"), color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(s.t("0 dB (Normál)", "0 dB (Normal)", "0 dB (Normal)", "0 dB (Normální)"), color = Primary, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(s.t("+12 dB (Zosilniť)", "+12 dB (Boost)", "+12 dB (Verstärken)", "+12 dB (Zesílit)"), color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -349,7 +360,7 @@ fun EqualizerScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Frekvenčná odozva",
+                                text = s.t("Frekvenčná odozva", "Frequency Response", "Frequenzgang", "Frekvenční odezva"),
                                 color = OnSurface,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -367,7 +378,7 @@ fun EqualizerScreen(
                                     .background(Secondary)
                             )
                             Text(
-                                text = "Akustická krivka v reálnom čase",
+                                text = s.t("Akustická krivka v reálnom čase", "Real-time acoustic curve", "Echtzeit-Klangkurve", "Akustická křivka v reálném čase"),
                                 color = OnSurfaceVariant,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
@@ -438,13 +449,18 @@ fun EqualizerScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "10-Pásmový Ekvalizér",
+                                text = s.equalizerTitle,
                                 color = OnSurface,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Vľavo (31–125 Hz) = Basy • Stred (250–4k) = Gitary a spev • Vpravo (8k–16k) = Výšky a činely",
+                                text = s.t(
+                                    "Vľavo (31–125 Hz) = Basy • Stred (250–4k) = Gitary a spev • Vpravo (8k–16k) = Výšky a činely",
+                                    "Left (31–125 Hz) = Bass • Mid (250–4k) = Guitars & vocals • Right (8k–16k) = Treble & cymbals",
+                                    "Links (31–125 Hz) = Bass • Mitte (250–4k) = Gitarren & Gesang • Rechts (8k–16k) = Höhen",
+                                    "Vlevo (31–125 Hz) = Basy • Střed (250–4k) = Kytary a zpěv • Vpravo (8k–16k) = Výšky a činely"
+                                ),
                                 color = OnSurfaceVariant,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp
@@ -469,7 +485,7 @@ fun EqualizerScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "Vynulovať (0 dB)",
+                                    text = s.t("Vynulovať (0 dB)", "Flat (0 dB)", "Nullen (0 dB)", "Vynulovat (0 dB)"),
                                     color = OnSurface,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
@@ -493,7 +509,7 @@ fun EqualizerScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "Otočiť",
+                                    text = s.t("Otočiť", "Invert", "Umkehren", "Otočit"),
                                     color = OnSurface,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
@@ -541,7 +557,7 @@ fun EqualizerScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Zvukové predvoľby (Presets)",
+                                text = s.t("Zvukové predvoľby (Presets)", "Sound Presets", "Klang-Voreinstellungen", "Zvukové předvolby (Presets)"),
                                 color = OnSurface,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -588,6 +604,13 @@ fun EqualizerScreen(
 
                         SoundWaveCatalog.eqPresets.keys.forEach { presetName ->
                             val isSelected = uiState.activePresetName == presetName
+                            val displayPreset = when (presetName) {
+                                "Elektronika & Bass Boost" -> s.t("Elektronika & Bass Boost", "Electronic & Bass Boost", "Elektronik & Bass-Boost", "Elektronika & Bass Boost")
+                                "Audiofil Flat (Referenčný)" -> s.t("Audiofil Flat (Referenčný)", "Audiophile Flat (Reference)", "Audiophil Flat (Referenz)", "Audiofil Flat (Referenční)")
+                                "Vokály & Akustika" -> s.t("Vokály & Akustika", "Vocals & Acoustic", "Gesang & Akustik", "Vokály & Akustika")
+                                "Nočné počúvanie (Loudness)" -> s.t("Nočné počúvanie (Loudness)", "Late Night (Loudness)", "Nachtmodus (Loudness)", "Noční poslech (Loudness)")
+                                else -> presetName
+                            }
                             Row(
                                 modifier = Modifier
                                     .then(
@@ -609,7 +632,7 @@ fun EqualizerScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = presetName,
+                                    text = displayPreset,
                                     color = if (isSelected) OnPrimary else OnSurface,
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
@@ -633,7 +656,7 @@ fun EqualizerScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Nový profil",
+                                text = s.t("Nový profil", "New profile", "Neues Profil", "Nový profil"),
                                 color = Secondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
@@ -664,7 +687,7 @@ fun EqualizerScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Ďalšie nastavenia zvuku (Vysvetlené jednoducho)",
+                            text = s.t("Ďalšie nastavenia zvuku", "Audio Enhancements", "Weitere Klangeinstellungen", "Další nastavení zvuku"),
                             color = OnSurface,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
@@ -696,7 +719,7 @@ fun EqualizerScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Zvýraznenie hlbokých basov (Bass Boost)",
+                                    text = s.t("Zvýraznenie hlbokých basov (Bass Boost)", "Deep Bass Boost", "Tiefbass-Verstärkung (Bass Boost)", "Zvýraznění hlubokých basů (Bass Boost)"),
                                     color = OnSurface,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
@@ -718,7 +741,12 @@ fun EqualizerScreen(
                         }
 
                         Text(
-                            text = "Pridá údernosť kopáku a basgitare bez toho, aby zahuhlal spev.",
+                            text = s.t(
+                                "Pridá údernosť kopáku a basgitare bez toho, aby zahuhlal spev.",
+                                "Adds punch to kick drums and bass guitar without muddying vocals.",
+                                "Verleiht Kickdrum und Bassgitarre mehr Druck, ohne den Gesang zu überdecken.",
+                                "Přidá údernost kopáku a basové kytaře, aniž by zahuhlal zpěv."
+                            ),
                             color = OnSurfaceVariant,
                             fontSize = 11.sp
                         )
@@ -739,9 +767,9 @@ fun EqualizerScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("0 dB (Vypnuté)", color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text("+5 dB (Stredné basy)", color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text("+10 dB (Silné basy)", color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(s.t("0 dB (Vypnuté)", "0 dB (Off)", "0 dB (Aus)", "0 dB (Vypnuto)"), color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(s.t("+5 dB (Stredné basy)", "+5 dB (Medium bass)", "+5 dB (Mittlerer Bass)", "+5 dB (Střední basy)"), color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(s.t("+10 dB (Silné basy)", "+10 dB (Heavy bass)", "+10 dB (Starker Bass)", "+10 dB (Silné basy)"), color = OnSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -749,8 +777,13 @@ fun EqualizerScreen(
                     EnhancementToggleCard(
                         icon = Icons.Default.SurroundSound,
                         iconTint = Secondary,
-                        title = "Priestorový 3D zvuk (Stereo Virtualizer)",
-                        subtitle = "Rozšíri stereo obraz – hudba znie priestorovejšie na slúchadlách aj reproduktoroch TV",
+                        title = s.t("Priestorový 3D zvuk (Stereo Virtualizer)", "3D Spatial Audio (Stereo Virtualizer)", "3D-Raumklang (Stereo-Virtualizer)", "Prostorový 3D zvuk (Stereo Virtualizer)"),
+                        subtitle = s.t(
+                            "Rozšíri stereo obraz – hudba znie priestorovejšie na slúchadlách aj reproduktoroch TV",
+                            "Widens the stereo soundstage for headphones and TV speakers",
+                            "Erweitert die Stereo-Bühne für Kopfhörer und TV-Lautsprecher",
+                            "Rozšíří stereo obraz – hudba zní prostorověji na sluchátkách i reproduktorech TV"
+                        ),
                         checked = uiState.crossfeedEnabled,
                         onCheckedChange = onToggleCrossfeed
                     )
@@ -759,8 +792,13 @@ fun EqualizerScreen(
                     EnhancementToggleCard(
                         icon = Icons.Default.Shield,
                         iconTint = Primary,
-                        title = "Ochrana proti chrčaniu (Limiter + Auto-Gain)",
-                        subtitle = "Odporúčané zapnúť: dynamický obmedzovač špičiek zabráni skresleniu pri silných basoch",
+                        title = s.t("Ochrana proti chrčaniu (Limiter + Auto-Gain)", "Anti-Clipping Protection (Limiter + Auto-Gain)", "Übersteuerungsschutz (Limiter + Auto-Gain)", "Ochrana proti chrčení (Limiter + Auto-Gain)"),
+                        subtitle = s.t(
+                            "Odporúčané zapnúť: dynamický obmedzovač špičiek zabráni skresleniu pri silných basoch",
+                            "Recommended: dynamic peak limiter prevents distortion during heavy bass",
+                            "Empfohlen: Dynamischer Spitzenbegrenzer verhindert Verzerrungen bei starkem Bass",
+                            "Doporučeno zapnout: dynamický omezovač špiček zabrání zkreslení při silných basech"
+                        ),
                         checked = uiState.autoGainEnabled,
                         onCheckedChange = onToggleAutoGain
                     )
@@ -798,7 +836,12 @@ fun EqualizerScreen(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Nastavenie podľa modelu slúchadiel: ${uiState.selectedHeadphone.name}",
+                                    text = s.t(
+                                        "Profil slúchadiel: ${uiState.selectedHeadphone.name}",
+                                        "Headphone profile: ${uiState.selectedHeadphone.name}",
+                                        "Kopfhörerprofil: ${uiState.selectedHeadphone.name}",
+                                        "Profil sluchátek: ${uiState.selectedHeadphone.name}"
+                                    ),
                                     color = OnSurface,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
@@ -806,7 +849,12 @@ fun EqualizerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Klikni sem ak používaš slúchadlá (Sony, JBL, Samsung, Sennheiser…) a vyber si svoj model",
+                                    text = s.t(
+                                        "Klikni sem ak používaš slúchadlá (Sony, JBL, Samsung, Sennheiser…) a vyber si svoj model",
+                                        "Tap here to calibrate for your headphone model (Sony, JBL, Sennheiser, Apple…)",
+                                        "Tippe hier, um dein Kopfhörermodell (Sony, JBL, Sennheiser, Apple…) zu kalibrieren",
+                                        "Klikni sem, pokud používáš sluchátka (Sony, JBL, Samsung, Sennheiser…), a vyber svůj model"
+                                    ),
                                     color = OnSurfaceVariant,
                                     fontSize = 11.sp,
                                     lineHeight = 14.sp
@@ -816,7 +864,7 @@ fun EqualizerScreen(
 
                         Icon(
                             imageVector = Icons.Default.SwapHoriz,
-                            contentDescription = "Zmeniť slúchadlá",
+                            contentDescription = s.t("Zmeniť slúchadlá", "Change headphones", "Kopfhörer wechseln", "Změnit sluchátka"),
                             tint = Secondary,
                             modifier = Modifier.size(22.dp)
                         )
@@ -1177,6 +1225,7 @@ private fun AutoEqCalibrationModalOverlay(
     onApplyToDsp: () -> Unit,
     onClose: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val targetCurves = listOf(
         "Všetky",
         "Harman In-Ear 2019",
@@ -1235,14 +1284,19 @@ private fun AutoEqCalibrationModalOverlay(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = "AutoEQ Kalibrácia slúchadiel",
+                                    text = s.autoEqTitle,
                                     color = OnSurface,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
-                                text = "Výber profilu z databázy Jaakkopasanen AutoEQ (vyše 4 000 modelov)",
+                                text = s.t(
+                                    "Výber profilu z databázy AutoEQ",
+                                    "Select a headphone profile from the AutoEQ database",
+                                    "Wähle ein Profil aus der AutoEQ-Datenbank",
+                                    "Výběr profilu z databáze AutoEQ"
+                                ),
                                 color = OnSurfaceVariant,
                                 fontSize = 11.sp,
                                 maxLines = 1,
@@ -1261,7 +1315,7 @@ private fun AutoEqCalibrationModalOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Zavrieť",
+                                contentDescription = s.t("Zavrieť", "Close", "Schließen", "Zavřít"),
                                 tint = OnSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1308,7 +1362,12 @@ private fun AutoEqCalibrationModalOverlay(
                             decorationBox = { innerTextField ->
                                 if (uiState.autoEqSearchQuery.isEmpty()) {
                                     Text(
-                                        text = "Hľadaj slúchadlá (napr. Denon PerL Pro, Sennheiser…)",
+                                        text = s.t(
+                                            "Hľadaj slúchadlá (napr. Sony, Sennheiser, AirPods…)",
+                                            "Search headphones (e.g. Sony, Sennheiser, AirPods…)",
+                                            "Kopfhörer suchen (z. B. Sony, Sennheiser, AirPods…)",
+                                            "Hledej sluchátka (např. Sony, Sennheiser, AirPods…)"
+                                        ),
                                         color = OnSurfaceVariant.copy(alpha = 0.6f),
                                         fontSize = 13.sp,
                                         maxLines = 1,
@@ -1328,7 +1387,7 @@ private fun AutoEqCalibrationModalOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Clear",
+                                contentDescription = s.t("Vyčistiť", "Clear", "Leeren", "Vyčistit"),
                                 tint = OnSurfaceVariant,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -1343,6 +1402,9 @@ private fun AutoEqCalibrationModalOverlay(
                     ) {
                         targetCurves.forEach { curve ->
                             val isSelected = uiState.autoEqTargetCurve == curve
+                            val displayCurve = if (curve == "Všetky") {
+                                s.t("Všetky", "All", "Alle", "Všechny")
+                            } else curve
                             Row(
                                 modifier = Modifier
                                     .height(32.dp)
@@ -1362,7 +1424,7 @@ private fun AutoEqCalibrationModalOverlay(
                                     )
                                 }
                                 Text(
-                                    text = curve,
+                                    text = displayCurve,
                                     color = if (isSelected) OnPrimary else OnSurfaceVariant,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -1441,7 +1503,7 @@ private fun AutoEqCalibrationModalOverlay(
                                                     .background(Primary)
                                             )
                                             Text(
-                                                text = "AKTÍVNY PROFIL",
+                                                text = s.t("AKTÍVNY PROFIL", "ACTIVE PROFILE", "AKTIVES PROFIL", "AKTIVNÍ PROFIL"),
                                                 color = Primary,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold
@@ -1576,9 +1638,9 @@ private fun AutoEqCalibrationModalOverlay(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            StatBox("Pre-amp zisk", active.preampDb, Primary, Modifier.weight(1f))
-                            StatBox("Filtre", active.filtersSpec, OnSurface, Modifier.weight(1f))
-                            StatBox("Impedancia", active.impedanceSpec, OnSurface, Modifier.weight(1f))
+                            StatBox(s.t("Pre-amp zisk", "Pre-amp gain", "Pre-Amp", "Pre-amp zisk"), active.preampDb, Primary, Modifier.weight(1f))
+                            StatBox(s.t("Filtre", "Filters", "Filter", "Filtry"), active.filtersSpec, OnSurface, Modifier.weight(1f))
+                            StatBox(s.t("Impedancia", "Impedance", "Impedanz", "Impedance"), active.impedanceSpec, OnSurface, Modifier.weight(1f))
                         }
                     }
 
@@ -1658,7 +1720,7 @@ private fun AutoEqCalibrationModalOverlay(
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = "Zvoliť",
+                                    text = s.t("Zvoliť", "Select", "Wählen", "Zvolit"),
                                     color = OnSurface,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -1693,7 +1755,7 @@ private fun AutoEqCalibrationModalOverlay(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Intenzita kalibrácie (Dry / Wet)",
+                                text = s.t("Intenzita kalibrácie (Dry / Wet)", "Calibration intensity (Dry / Wet)", "Kalibrierungsstärke (Dry / Wet)", "Intenzita kalibrace (Dry / Wet)"),
                                 color = OnSurface,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1707,7 +1769,7 @@ private fun AutoEqCalibrationModalOverlay(
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = "${uiState.calibrationDryWetPct.roundToInt()}% (Plná kompenzácia)",
+                                text = "${uiState.calibrationDryWetPct.roundToInt()}%",
                                 color = Primary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -1731,23 +1793,38 @@ private fun AutoEqCalibrationModalOverlay(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("0% (Originálny zvuk)", color = OnSurfaceVariant.copy(alpha = 0.6f), fontSize = 10.sp)
+                        Text(s.t("0% (Originálny zvuk)", "0% (Original sound)", "0% (Originalklang)", "0% (Originální zvuk)"), color = OnSurfaceVariant.copy(alpha = 0.6f), fontSize = 10.sp)
                         Text("50%", color = OnSurfaceVariant.copy(alpha = 0.6f), fontSize = 10.sp)
-                        Text("100% (AutoEQ Cieľ)", color = OnSurfaceVariant.copy(alpha = 0.6f), fontSize = 10.sp)
+                        Text(s.t("100% (AutoEQ Cieľ)", "100% (AutoEQ Target)", "100% (AutoEQ-Ziel)", "100% (AutoEQ Cíl)"), color = OnSurfaceVariant.copy(alpha = 0.6f), fontSize = 10.sp)
                     }
 
                     // Auto Pre-amp Toggle
                     AutoEqToggleRow(
-                        title = "Automatický Pre-amp zisk (${uiState.selectedHeadphone.preampDb})",
-                        subtitle = "Digitálna ochrana pred clippingom a harmonickým skreslením",
+                        title = s.t(
+                            "Automatický Pre-amp zisk (${uiState.selectedHeadphone.preampDb})",
+                            "Automatic Pre-amp gain (${uiState.selectedHeadphone.preampDb})",
+                            "Automatischer Pre-Amp (${uiState.selectedHeadphone.preampDb})",
+                            "Automatický Pre-amp zisk (${uiState.selectedHeadphone.preampDb})"
+                        ),
+                        subtitle = s.t(
+                            "Digitálna ochrana pred clippingom a harmonickým skreslením",
+                            "Digital headroom protection against clipping and distortion",
+                            "Digitaler Schutz vor Übersteuerung und Verzerrung",
+                            "Digitální ochrana před clippingem a zkreslením"
+                        ),
                         checked = uiState.autoPreampEnabled,
                         onCheckedChange = onToggleAutoPreamp
                     )
 
                     // Sub-bass boost Toggle
                     AutoEqToggleRow(
-                        title = "Korekcia basového poklesu (Sub-bass boost)",
-                        subtitle = "Harman low-shelf posilnenie pásma pod 80 Hz",
+                        title = s.t("Korekcia basového poklesu (Sub-bass boost)", "Sub-bass compensation", "Tiefbass-Kompensation", "Korekce basového poklesu (Sub-bass boost)"),
+                        subtitle = s.t(
+                            "Harman low-shelf posilnenie pásma pod 80 Hz",
+                            "Harman low-shelf boost below 80 Hz",
+                            "Harman-Low-Shelf-Anhebung unter 80 Hz",
+                            "Harman low-shelf posílení pásma pod 80 Hz"
+                        ),
                         checked = uiState.subBassCompensationEnabled,
                         onCheckedChange = onToggleSubBassComp
                     )
@@ -1775,7 +1852,7 @@ private fun AutoEqCalibrationModalOverlay(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Aplikovať profil na DSP",
+                            text = s.t("Aplikovať profil na DSP", "Apply profile to DSP", "Profil auf DSP anwenden", "Aplikovat profil na DSP"),
                             color = OnPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -1793,7 +1870,7 @@ private fun AutoEqCalibrationModalOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Zavrieť bez uloženia",
+                            text = s.t("Zavrieť bez uloženia", "Close without saving", "Ohne Speichern schließen", "Zavřít bez uložení"),
                             color = OnSurfaceVariant,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold

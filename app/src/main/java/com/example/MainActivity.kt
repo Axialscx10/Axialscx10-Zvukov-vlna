@@ -22,8 +22,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import com.example.data.LocalAppStrings
+import com.example.ui.theme.LocalSoundWaveColors
 import android.view.KeyEvent
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.Alignment
@@ -84,8 +90,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: SoundWaveViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            MyApplicationTheme(themeMode = uiState.themeMode) {
-                SoundWaveApp(viewModel = viewModel)
+            CompositionLocalProvider(LocalAppStrings provides uiState.strings) {
+                MyApplicationTheme(themeMode = uiState.themeMode) {
+                    val isDarkTheme = LocalSoundWaveColors.current.isDark
+                    val view = LocalView.current
+                    SideEffect {
+                        runCatching {
+                            val controller = WindowCompat.getInsetsController(window, view)
+                            controller.isAppearanceLightStatusBars = !isDarkTheme
+                            controller.isAppearanceLightNavigationBars = !isDarkTheme
+                        }
+                    }
+                    SoundWaveApp(viewModel = viewModel)
+                }
             }
         }
     }
@@ -228,7 +245,12 @@ fun SoundWaveApp(
                 }
                 AppScreen.EQUALIZER -> {
                     StackTopBar(
-                        title = "Ekvalizér A Zvukové Profily",
+                        title = uiState.strings.t(
+                            sk = "Ekvalizér a zvukové profily",
+                            en = "Equalizer & Sound Profiles",
+                            de = "Equalizer & Klangprofile",
+                            cs = "Ekvalizér a zvukové profily"
+                        ),
                         showLogo = false,
                         masterSwitchChecked = uiState.eqMasterEnabled,
                         onMasterSwitchChange = { viewModel.toggleEqMaster(it) },
@@ -239,7 +261,12 @@ fun SoundWaveApp(
                 }
                 AppScreen.SERVER_LOGIN -> {
                     StackTopBar(
-                        title = "Prihlásenie na server",
+                        title = uiState.strings.t(
+                            sk = "Prihlásenie na server",
+                            en = "Server Login",
+                            de = "Server-Anmeldung",
+                            cs = "Přihlášení k serveru"
+                        ),
                         showLogo = true,
                         onBackClick = { viewModel.navigateBack() },
                         onMoreClick = { viewModel.setShowScreenSwitcherSheet(true) },
@@ -249,9 +276,9 @@ fun SoundWaveApp(
                 else -> {
                     StackTopBar(
                         title = when (uiState.currentScreen) {
-                            AppScreen.PLAYLIST_DETAIL -> uiState.detail?.kind ?: "Detail"
-                            AppScreen.UPGRADE_STREAMING -> "Nastavenia"
-                            else -> "Práve hrá"
+                            AppScreen.PLAYLIST_DETAIL -> uiState.detail?.kind?.let { uiState.strings.localizeKind(it) } ?: "Detail"
+                            AppScreen.UPGRADE_STREAMING -> uiState.strings.navSettings
+                            else -> uiState.strings.nowPlayingTitle
                         },
                         showLogo = true,
                         onBackClick = { viewModel.navigateBack() },
@@ -399,20 +426,44 @@ fun SoundWaveApp(
                                 onOpenStreamingSettings = { viewModel.navigateTo(AppScreen.UPGRADE_STREAMING) },
                                 onQueueItemClick = { viewModel.playQueueIndex(it) },
                                 onRelatedClick = { track ->
-                                    viewModel.playTrack(track, context = uiState.relatedTracks, from = "Podobné skladby")
+                                    viewModel.playTrack(
+                                        track,
+                                        context = uiState.relatedTracks,
+                                        from = uiState.strings.t("Podobné skladby", "Similar Tracks", "Ähnliche Titel", "Podobné skladby")
+                                    )
                                 },
                                 onOpenSleepTimer = { viewModel.setShowSleepTimerModal(true) },
                                 onDownloadCurrentTrack = { viewModel.downloadTrack(uiState.currentTrack) },
                                 onShareTrack = { track ->
+                                    val shareBody = uiState.strings.t(
+                                        sk = "Počúvam skladbu „${track.title}“ od ${track.artist} cez SoundWave!",
+                                        en = "Listening to \"${track.title}\" by ${track.artist} on SoundWave!",
+                                        de = "Ich höre „${track.title}“ von ${track.artist} über SoundWave!",
+                                        cs = "Poslouchám skladbu „${track.title}“ od ${track.artist} přes SoundWave!"
+                                    )
                                     val sendIntent = android.content.Intent().apply {
                                         action = android.content.Intent.ACTION_SEND
-                                        putExtra(android.content.Intent.EXTRA_TEXT, "Počúvam skladbu „${track.title}“ od ${track.artist} cez SoundWave!")
+                                        putExtra(android.content.Intent.EXTRA_TEXT, shareBody)
                                         type = "text/plain"
                                     }
                                     runCatching {
-                                        context.startActivity(android.content.Intent.createChooser(sendIntent, "Zdieľať skladbu"))
+                                        context.startActivity(
+                                            android.content.Intent.createChooser(
+                                                sendIntent,
+                                                uiState.strings.t("Zdieľať skladbu", "Share track", "Titel teilen", "Sdílet skladbu")
+                                            )
+                                        )
                                     }.onFailure {
-                                        Toast.makeText(context, "Na tomto zariadení nie je dostupná aplikácia na zdieľanie.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            uiState.strings.t(
+                                                "Na tomto zariadení nie je dostupná aplikácia na zdieľanie.",
+                                                "No sharing app available on this device.",
+                                                "Auf diesem Gerät ist keine App zum Teilen verfügbar.",
+                                                "Na tomto zařízení není dostupná aplikace pro sdílení."
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 },
                                 onOpenTrackMenu = { viewModel.setTrackMenuTarget(it) },
@@ -485,7 +536,9 @@ fun SoundWaveApp(
                                 onCycleTranscodeOption = { viewModel.cycleLoginTranscodeOption() },
                                 onConnectServer = { viewModel.connectToServer() },
                                 onFillDemoServer = { viewModel.fillDemoServerData() },
-                                onLogout = { viewModel.logout() }
+                                onLogout = { viewModel.logout() },
+                                onThemeModeChange = { viewModel.setThemeMode(it) },
+                                onLanguageChange = { viewModel.setAppLanguage(it) }
                             )
                         }
                     }
@@ -560,7 +613,11 @@ fun SoundWaveApp(
                         viewModel.logout()
                     }
                 } else null,
-                onOpenGuide = { viewModel.showOnboardingGuide() }
+                onOpenGuide = { viewModel.showOnboardingGuide() },
+                currentThemeMode = uiState.themeMode,
+                currentLanguage = uiState.appLanguage,
+                onThemeModeChange = { viewModel.setThemeMode(it) },
+                onLanguageChange = { viewModel.setAppLanguage(it) }
             )
         }
 
@@ -592,20 +649,38 @@ fun SoundWaveApp(
                 onDeleteDownload = { viewModel.deleteDownloadedTrack(track.id) },
                 onToggleLike = { viewModel.toggleTrackLike(track.id) },
                 onShare = {
+                    val s = uiState.strings
                     val sendIntent = android.content.Intent().apply {
                         action = android.content.Intent.ACTION_SEND
                         putExtra(
                             android.content.Intent.EXTRA_TEXT,
-                            "Počúvam skladbu „${track.title}“ od ${track.artist} cez SoundWave!"
+                            s.t(
+                                "Počúvam skladbu „${track.title}“ od ${track.artist} cez SoundWave!",
+                                "Listening to \"${track.title}\" by ${track.artist} on SoundWave!",
+                                "Ich höre „${track.title}“ von ${track.artist} auf SoundWave!",
+                                "Poslouchám skladbu „${track.title}“ od ${track.artist} přes SoundWave!"
+                            )
                         )
                         type = "text/plain"
                     }
                     runCatching {
                         context.startActivity(
-                            android.content.Intent.createChooser(sendIntent, "Zdieľať skladbu")
+                            android.content.Intent.createChooser(
+                                sendIntent,
+                                s.t("Zdieľať skladbu", "Share song", "Titel teilen", "Sdílet skladbu")
+                            )
                         )
                     }.onFailure {
-                        Toast.makeText(context, "Na tomto zariadení nie je dostupná aplikácia na zdieľanie.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            s.t(
+                                "Na tomto zariadení nie je dostupná aplikácia na zdieľanie.",
+                                "No sharing app is available on this device.",
+                                "Auf diesem Gerät ist keine App zum Teilen verfügbar.",
+                                "Na tomto zařízení není dostupná aplikace pro sdílení."
+                            ),
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 },
                 onOpenArtist = { viewModel.openArtistForTrack(track) },

@@ -252,6 +252,7 @@ class PlaybackService : MediaSessionService() {
         registerNetworkMonitor()
 
         val isTv = isTelevision(this)
+        AudioEffectsManager.setTvOutput(isTv)
         val isLowRam = (getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
         isTvOrLowRam = isTv || isLowRam
 
@@ -287,9 +288,11 @@ class PlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
+                // Force 16-bit integer PCM output on Android TV so HDMI/ARC/SPDIF audio HALs never drop float streams
+                val safeFloatOutput = if (isTv) false else enableFloatOutput
                 return DefaultAudioSink.Builder(context)
                     .setAudioProcessors(arrayOf(MeteringAudioProcessor()))
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableFloatOutput(safeFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
             }

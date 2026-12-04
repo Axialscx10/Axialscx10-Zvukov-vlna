@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LocalAppStrings
 import com.example.data.TrackItem
 import com.example.data.formatMs
 import kotlin.math.roundToInt
@@ -133,6 +134,7 @@ fun NowPlayingScreen(
     onClearUpcomingQueue: () -> Unit = {},
     onSelectTvVisualizerMode: (String) -> Unit = {}
 ) {
+    val s = LocalAppStrings.current
     val context = LocalContext.current
     val isTv = remember(context) { isTelevision(context) }
     val visualizerMode = remember(uiState.tvVisualizerModeId) {
@@ -217,7 +219,7 @@ fun NowPlayingScreen(
                         Text(
                             text = buildAnnotatedString {
                                 withStyle(SpanStyle(color = OnSurfaceVariant)) {
-                                    append("Prehráva sa z: ")
+                                    append(s.playingFrom)
                                 }
                                 withStyle(SpanStyle(color = OnSurface, fontWeight = FontWeight.SemiBold)) {
                                     append(uiState.playingFrom.ifBlank { "Navidrome" })
@@ -343,7 +345,7 @@ fun NowPlayingScreen(
 
                 // Metadata & Primary Action Row
                 val artistDisplay = com.example.data.cleanArtistName(uiState.currentTrack.artist)
-                    .ifBlank { "Neznámy interpret" }
+                    .ifBlank { s.t("Neznámy interpret", "Unknown artist", "Unbekannter Künstler", "Neznámý interpret") }
                 val albumDisplay = com.example.data.cleanAlbumName(uiState.currentTrack.album)
 
                 Row(
@@ -387,7 +389,7 @@ fun NowPlayingScreen(
                             )
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Otvoriť interpreta",
+                                contentDescription = s.t("Otvoriť interpreta", "Open artist", "Künstler öffnen", "Otevřít interpreta"),
                                 tint = SecondaryFixed,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -406,7 +408,7 @@ fun NowPlayingScreen(
                         ) {
                             Icon(
                                 imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                contentDescription = "Páči sa mi to",
+                                contentDescription = s.t("Páči sa mi to", "Like", "Gefällt mir", "Líbí se mi"),
                                 tint = if (isLiked) PrimaryContainer else OnSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -417,7 +419,7 @@ fun NowPlayingScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Bedtime,
-                                contentDescription = "Časovač spánku",
+                                contentDescription = s.sleepTimerTitle,
                                 tint = if (isTimerActive) PrimaryContainer else OnSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -428,7 +430,7 @@ fun NowPlayingScreen(
                         ) {
                             Icon(
                                 imageVector = if (isDownloaded) Icons.Default.DownloadDone else if (isDownloading) Icons.Default.DownloadDone else Icons.Default.Download,
-                                contentDescription = if (isDownloaded) "Stiahnuté" else "Stiahnuť",
+                                contentDescription = if (isDownloaded) s.localizeChip("Stiahnuté") else s.t("Stiahnuť", "Download", "Herunterladen", "Stáhnout"),
                                 tint = if (isDownloaded) SecondaryFixed else if (isDownloading) PrimaryContainer else OnSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -439,7 +441,7 @@ fun NowPlayingScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
-                                contentDescription = "Ekvalizér",
+                                contentDescription = s.t("Ekvalizér", "Equalizer", "Equalizer", "Ekvalizér"),
                                 tint = OnSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -450,7 +452,7 @@ fun NowPlayingScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Viac možností",
+                                contentDescription = s.t("Viac možností", "More options", "Weitere Optionen", "Více možností"),
                                 tint = OnSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -491,7 +493,7 @@ fun NowPlayingScreen(
                             )
                             Column {
                                 Text(
-                                    text = "INTERPRET / KAPELA",
+                                    text = s.t("INTERPRET / KAPELA", "ARTIST / BAND", "KÜNSTLER / BAND", "INTERPRET / KAPELA"),
                                     color = SecondaryFixed,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.ExtraBold,
@@ -509,7 +511,7 @@ fun NowPlayingScreen(
                         }
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Načítať interpreta",
+                            contentDescription = s.t("Načítať interpreta", "Load artist", "Künstler laden", "Načíst interpreta"),
                             tint = SecondaryFixed,
                             modifier = Modifier.size(18.dp)
                         )
@@ -559,7 +561,7 @@ fun NowPlayingScreen(
                             }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Otvoriť album",
+                                contentDescription = s.t("Otvoriť album", "Open album", "Album öffnen", "Otevřít album"),
                                 tint = Primary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -683,7 +685,7 @@ fun NowPlayingScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Shuffle,
-                            contentDescription = "Náhodné prehrávanie",
+                            contentDescription = s.t("Náhodné prehrávanie", "Shuffle", "Zufallswiedergabe", "Náhodné přehrávání"),
                             tint = if (uiState.isShuffleEnabled) PrimaryContainer else OnSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
@@ -706,7 +708,7 @@ fun NowPlayingScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipPrevious,
-                            contentDescription = "Predchádzajúca skladba",
+                            contentDescription = s.t("Predchádzajúca skladba", "Previous track", "Vorheriger Titel", "Předchozí skladba"),
                             tint = OnSurface,
                             modifier = Modifier.size(34.dp)
                         )
@@ -725,7 +727,11 @@ fun NowPlayingScreen(
                     ) {
                         Icon(
                             imageVector = if (uiState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (uiState.isPlaying) "Pozastaviť" else "Prehrať",
+                            contentDescription = if (uiState.isPlaying) {
+                                s.t("Pozastaviť", "Pause", "Pause", "Pozastavit")
+                            } else {
+                                s.t("Prehrať", "Play", "Abspielen", "Přehrát")
+                            },
                             tint = Color.White,
                             modifier = Modifier.size(36.dp)
                         )
@@ -738,7 +744,7 @@ fun NowPlayingScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Ďalšia skladba",
+                            contentDescription = s.t("Ďalšia skladba", "Next track", "Nächster Titel", "Další skladba"),
                             tint = OnSurface,
                             modifier = Modifier.size(34.dp)
                         )
@@ -751,7 +757,7 @@ fun NowPlayingScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.RepeatOne,
-                            contentDescription = "Opakovať skladbu",
+                            contentDescription = s.t("Opakovať skladbu", "Repeat track", "Titel wiederholen", "Opakovat skladbu"),
                             tint = if (uiState.isRepeatOne) PrimaryContainer else OnSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
@@ -782,7 +788,7 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (uiState.isLoggedIn) uiState.serverHost else "Server nepripojený",
+                            text = if (uiState.isLoggedIn) uiState.serverHost else s.t("Server nepripojený", "Server disconnected", "Server getrennt", "Server odpojen"),
                             color = OnSurface,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -794,12 +800,12 @@ fun NowPlayingScreen(
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(SurfaceContainer.copy(alpha = 0.75f))
-                            .clickable { onTabSelected("NASLEDUJÚCE") },
+                            .clickable { onTabSelected("ĎALŠIE") },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = "Fronta",
+                            contentDescription = s.t("Fronta", "Queue", "Warteschlange", "Fronta"),
                             tint = OnSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
@@ -830,6 +836,11 @@ fun NowPlayingScreen(
                             (tab == "ĎALŠIE" && (uiState.nowPlayingTab == "NASLEDUJÚCE" || uiState.nowPlayingTab == "UP NEXT" || uiState.nowPlayingTab == "ĎALŠIE")) ||
                             (tab == "TEXT" && (uiState.nowPlayingTab == "LYRICS" || uiState.nowPlayingTab == "TEXT")) ||
                             (tab == "PODOBNÉ" && (uiState.nowPlayingTab == "RELATED" || uiState.nowPlayingTab == "PODOBNÉ"))
+                        val displayTab = when (tab) {
+                            "ĎALŠIE" -> s.tabUpcoming
+                            "TEXT" -> s.tabLyrics
+                            else -> s.tabSimilar
+                        }
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -848,7 +859,7 @@ fun NowPlayingScreen(
                                 )
                             }
                             Text(
-                                text = tab,
+                                text = displayTab,
                                 color = if (isSelected) OnSurface else OnSurfaceVariant,
                                 fontSize = 12.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
@@ -920,12 +931,20 @@ private fun NowPlayingDrawerContent(
     onOpenTrackMenu: (TrackItem) -> Unit,
     onOpenTrackArtist: (TrackItem) -> Unit
 ) {
+    val s = LocalAppStrings.current
     when (uiState.nowPlayingTab) {
         "ĎALŠIE", "NASLEDUJÚCE", "UP NEXT" -> {
             val startIdx = (uiState.queueIndex + 1).coerceAtLeast(0)
             val upcoming = uiState.queue.drop(startIdx).take(15)
             if (upcoming.isEmpty()) {
-                DrawerHint("Fronta je prázdna. Spusti album alebo playlist a ďalšie skladby sa zobrazia tu.")
+                DrawerHint(
+                    s.t(
+                        "Fronta je prázdna. Spusti album alebo playlist a ďalšie skladby sa zobrazia tu.",
+                        "Queue is empty. Play an album or playlist and upcoming tracks will appear here.",
+                        "Die Warteschlange ist leer. Spiele ein Album oder eine Playlist ab, um nächste Titel zu sehen.",
+                        "Fronta je prázdná. Spusť album nebo playlist a další skladby se zobrazí zde."
+                    )
+                )
             } else {
                 Row(
                     modifier = Modifier
@@ -935,7 +954,12 @@ private fun NowPlayingDrawerContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Nasledujúce v poradí (${upcoming.size})",
+                        text = s.t(
+                            "Nasledujúce v poradí (${upcoming.size})",
+                            "Up next (${upcoming.size})",
+                            "Als Nächstes (${upcoming.size})",
+                            "Následující v pořadí (${upcoming.size})"
+                        ),
                         color = OnSurface,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
@@ -951,12 +975,12 @@ private fun NowPlayingDrawerContent(
                     ) {
                         Icon(
                             imageVector = Icons.Default.ClearAll,
-                            contentDescription = "Vyčistiť",
+                            contentDescription = s.t("Vyčistiť", "Clear", "Leeren", "Vyčistit"),
                             tint = Primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Vyčistiť",
+                            text = s.t("Vyčistiť", "Clear", "Leeren", "Vyčistit"),
                             color = Primary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
@@ -975,14 +999,25 @@ private fun NowPlayingDrawerContent(
                     )
                 }
                 if (uiState.isShuffleEnabled) {
-                    DrawerHint("Náhodné poradie je zapnuté – ďalšia skladba sa môže líšiť od poradia vo fronte.")
+                    DrawerHint(
+                        s.t(
+                            "Náhodné poradie je zapnuté – ďalšia skladba sa môže líšiť od poradia vo fronte.",
+                            "Shuffle is enabled – the next song may differ from the queue order.",
+                            "Zufallswiedergabe ist aktiv – der nächste Titel kann von der Reihenfolge abweichen.",
+                            "Náhodné pořadí je zapnuté – další skladba se může lišit od pořadí ve frontě."
+                        )
+                    )
                 }
             }
         }
         "PODOBNÉ", "RELATED" -> {
             when {
-                uiState.relatedLoading -> DrawerHint("Hľadám podobné skladby…")
-                uiState.relatedTracks.isEmpty() -> DrawerHint("Server nenašiel podobné skladby.")
+                uiState.relatedLoading -> DrawerHint(
+                    s.t("Hľadám podobné skladby…", "Finding related songs…", "Suche ähnliche Titel…", "Hledám podobné skladby…")
+                )
+                uiState.relatedTracks.isEmpty() -> DrawerHint(
+                    s.t("Server nenašiel podobné skladby.", "Server found no related songs.", "Der Server hat keine ähnlichen Titel gefunden.", "Server nenašel podobné skladby.")
+                )
                 else -> uiState.relatedTracks.forEach { track ->
                     DrawerTrackRow(
                         track = track,
@@ -997,8 +1032,10 @@ private fun NowPlayingDrawerContent(
         else -> {
             val lines = uiState.lyrics
             when {
-                uiState.lyricsLoading -> DrawerHint("Načítavam text…")
-                lines.isEmpty() -> DrawerHint("K tejto skladbe nie je na serveri dostupný text.")
+                uiState.lyricsLoading -> DrawerHint(
+                    s.t("Načítavam text…", "Loading lyrics…", "Songtext wird geladen…", "Načítám text…")
+                )
+                lines.isEmpty() -> DrawerHint(s.emptyLyrics)
                 lines.first().startMs < 0 -> {
                     // Plain (unsynced) lyrics
                     lines.take(120).forEach { line ->
@@ -1110,6 +1147,7 @@ private fun DrawerTrackRow(
         }
         Text(text = track.duration, color = OnSurfaceVariant, fontSize = 12.sp)
 
+        val s = LocalAppStrings.current
         if (onArtistClick != null) {
             IconButton(
                 onClick = onArtistClick,
@@ -1119,7 +1157,7 @@ private fun DrawerTrackRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.Person,
-                    contentDescription = "Otvoriť interpreta",
+                    contentDescription = s.t("Otvoriť interpreta", "Open artist", "Künstler öffnen", "Otevřít interpreta"),
                     tint = SecondaryFixed,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1135,7 +1173,7 @@ private fun DrawerTrackRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Možnosti",
+                    contentDescription = s.t("Možnosti", "Options", "Optionen", "Možnosti"),
                     tint = OnSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1151,7 +1189,7 @@ private fun DrawerTrackRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = "Odstrániť z fronty",
+                    contentDescription = s.t("Odstrániť z fronty", "Remove from queue", "Aus Warteschlange entfernen", "Odstranit z fronty"),
                     tint = OnSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )

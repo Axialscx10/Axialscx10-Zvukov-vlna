@@ -19,7 +19,12 @@ data class AudioMeterSnapshot(
 object AudioMeterBus {
     const val VU_MIN_DB = -20f
     const val VU_MAX_DB = 3f
-    const val REFERENCE_OFFSET_DB = 14.0f
+    /**
+     * Calibrated for modern mastered music (-8.5 dBFS RMS ≈ 0.376 maps to 0 VU) so normal
+     * vocal/instrument passages dance dynamically between -7 and 0 VU and only real drum/chorus
+     * transients push into the +1..+3 dB red zone.
+     */
+    const val REFERENCE_OFFSET_DB = 8.5f
     private const val STALE_TIMEOUT_MS = 350L
 
     private val lock = Any()
@@ -40,16 +45,16 @@ object AudioMeterBus {
     @Volatile
     private var lastUpdateElapsedMs: Long = 0L
 
-    /** Converts linear RMS [0..1+] to VU dB where -14 dBFS (~0.1995) maps to 0 VU. */
+    /** Converts linear RMS [0..1+] to VU dB where -8.5 dBFS (~0.3758) maps to 0 VU. */
     fun rmsToVuDb(rms: Float): Float {
         if (rms.isNaN() || rms < 0.0008f) return VU_MIN_DB
         return (20f * log10(rms) + REFERENCE_OFFSET_DB).coerceIn(VU_MIN_DB, VU_MAX_DB + 0.5f)
     }
 
-    /** Converts instantaneous peak [0..1+] to peak overload dB (-2 dBFS ≈ +0.5 dB flashes PEAK LED). */
+    /** Converts instantaneous peak [0..1+] to peak overload dB (-0.8 dBFS ≈ +0.4 dB flashes PEAK LED on true transients). */
     fun peakToOverloadDb(peak: Float): Float {
         if (peak.isNaN() || peak < 0.0008f) return VU_MIN_DB
-        return (20f * log10(peak) + 2.5f).coerceIn(VU_MIN_DB, VU_MAX_DB + 0.5f)
+        return (20f * log10(peak) + 1.2f).coerceIn(VU_MIN_DB, VU_MAX_DB + 0.5f)
     }
 
     fun publish(

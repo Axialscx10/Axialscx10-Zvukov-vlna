@@ -89,37 +89,58 @@ fun OnboardingGuideDialog(
     onStartDemo: () -> Unit,
     onConnectOwnServer: () -> Unit
 ) {
+    val s = com.example.data.LocalAppStrings.current
     var currentStep by remember { mutableIntStateOf(0) }
 
-    val steps = remember {
+    val steps = remember(s.lang) {
         listOf(
             OnboardingStep(
-                title = "Vitajte v SoundWave",
-                subtitle = "Hi-Res audiofilský prehrávač",
-                description = "SoundWave je prémiový hudobný klient navrhnutý pre bezstratové streamovanie vašej hudobnej zbierky, štúdiový zvuk a podporu moderných formátov.",
+                title = s.t("Vitajte v SoundWave", "Welcome to SoundWave", "Willkommen bei SoundWave", "Vítejte v SoundWave"),
+                subtitle = s.t("Hi-Res audiofilský prehrávač", "Hi-Res Audiophile Player", "Hi-Res Audiophiler Player", "Hi-Res audiofilský přehrávač"),
+                description = s.t(
+                    "SoundWave je prémiový hudobný klient navrhnutý pre bezstratové streamovanie vašej hudobnej zbierky, štúdiový zvuk a podporu moderných formátov.",
+                    "SoundWave is a premium music client designed for lossless streaming of your music collection, studio-grade audio, and modern formats.",
+                    "SoundWave ist ein Premium-Musikclient für verlustfreies Streaming deiner Musiksammlung, Studio-Klangqualität und moderne Audioformate.",
+                    "SoundWave je prémiový hudební klient navržený pro bezztrátové streamování vaší hudební sbírky, studiový zvuk a podporu moderních formátů."
+                ),
                 icon = Icons.Default.GraphicEq,
-                badge = "1 / 4 • ÚVOD"
+                badge = s.t("1 / 4 • ÚVOD", "1 / 4 • INTRO", "1 / 4 • START", "1 / 4 • ÚVOD")
             ),
             OnboardingStep(
-                title = "Vlastný server alebo Demo?",
-                subtitle = "Ako SoundWave funguje",
-                description = "Aplikácia je navrhnutá pre pripojenie k vášmu osobnému serveru (Navidrome / Subsonic / LMS).\n\nNemáte vlastný server? Žiadny problém! Môžete okamžite vyskúšať verejné bezplatné Demo alebo použiť vstavanú ukážku.",
+                title = s.t("Vlastný server alebo Demo?", "Own Server or Demo?", "Eigener Server oder Demo?", "Vlastní server nebo Demo?"),
+                subtitle = s.t("Ako SoundWave funguje", "How SoundWave works", "So funktioniert SoundWave", "Jak SoundWave funguje"),
+                description = s.t(
+                    "Aplikácia je navrhnutá pre pripojenie k vášmu osobnému serveru (Navidrome / Subsonic / LMS).\n\nNemáte vlastný server? Žiadny problém! Môžete okamžite vyskúšať verejné bezplatné Demo.",
+                    "This app connects to your personal music server (Navidrome / Subsonic / LMS).\n\nDon't have a server yet? No problem! You can try the free public demo server right away.",
+                    "Die App verbindet sich mit deinem eigenen Musikserver (Navidrome / Subsonic / LMS).\n\nKein eigener Server? Kein Problem! Du kannst sofort den kostenlosen öffentlichen Demo-Server testen.",
+                    "Aplikace je navržena pro připojení k vašemu osobnímu serveru (Navidrome / Subsonic / LMS).\n\nNemáte vlastní server? Žádný problém! Můžete ihned vyzkoušet bezplatné veřejné Demo."
+                ),
                 icon = Icons.Default.Dns,
-                badge = "2 / 4 • DÔLEŽITÉ"
+                badge = s.t("2 / 4 • DÔLEŽITÉ", "2 / 4 • IMPORTANT", "2 / 4 • WICHTIG", "2 / 4 • DŮLEŽITÉ")
             ),
             OnboardingStep(
-                title = "10-Pásmový DSP Ekvalizér & AutoEQ",
-                subtitle = "Špičkový zvuk na mieru vašim ušiam",
-                description = "SoundWave obsahuje štúdiový 10-pásmový parametrický ekvalizér, zvýraznenie sub-basov, ReplayGain normalizáciu a predkalibrované AutoEQ profily pre populárne slúchadlá.",
+                title = s.t("10-Pásmový DSP Ekvalizér & AutoEQ", "10-Band DSP Equalizer & AutoEQ", "10-Band DSP-Equalizer & AutoEQ", "10pásmový DSP Ekvalizér & AutoEQ"),
+                subtitle = s.t("Špičkový zvuk na mieru vašim ušiam", "Studio sound tailored to your ears", "Studio-Klang perfekt abgestimmt", "Špičkový zvuk na míru vašim uším"),
+                description = s.t(
+                    "SoundWave obsahuje štúdiový 10-pásmový ekvalizér, zvýraznenie sub-basov, ReplayGain normalizáciu a predkalibrované AutoEQ profily pre populárne slúchadlá.",
+                    "SoundWave features a studio 10-band equalizer, sub-bass boost, ReplayGain normalization, and pre-calibrated AutoEQ profiles for popular headphones.",
+                    "SoundWave bietet einen 10-Band-Studio-Equalizer, Sub-Bass-Boost, ReplayGain-Normalisierung und vorkalibrierte AutoEQ-Profile für beliebte Kopfhörer.",
+                    "SoundWave obsahuje studiový 10pásmový ekvalizér, zvýraznění sub-basů, ReplayGain normalizaci a předkalibrované AutoEQ profily pro oblíbená sluchátka."
+                ),
                 icon = Icons.Default.Equalizer,
-                badge = "3 / 4 • AUDIOFIL"
+                badge = s.t("3 / 4 • AUDIOFIL", "3 / 4 • AUDIOPHILE", "3 / 4 • AUDIOPHIL", "3 / 4 • AUDIOFIL")
             ),
             OnboardingStep(
-                title = "Pripravené na počúvanie!",
-                subtitle = "Mobil, Tablet aj Google TV",
-                description = "Aplikácia funguje plynule na telefóne, tablete a vďaka plnej podpore diaľkového ovládača aj priamo na vašom televízore s Google TV / Android TV.",
+                title = s.t("Pripravené na počúvanie!", "Ready to listen!", "Bereit zum Hören!", "Připraveno k poslechu!"),
+                subtitle = s.t("Mobil, Tablet aj Google TV", "Phone, Tablet & Google TV", "Smartphone, Tablet & Google TV", "Mobil, Tablet i Google TV"),
+                description = s.t(
+                    "Aplikácia funguje plynule na telefóne, tablete a vďaka plnej podpore diaľkového ovládača aj priamo na vašom televízore s Google TV / Android TV.",
+                    "Works seamlessly on phone, tablet, and with full remote control support directly on your Google TV / Android TV.",
+                    "Funktioniert reibungslos auf Smartphone, Tablet und dank vollständiger Fernbedienungs-Unterstützung auch direkt auf Google TV / Android TV.",
+                    "Aplikace funguje plynule na telefonu, tabletu a díky plné podpoře dálkového ovladače i přímo na vaší televizi s Google TV / Android TV."
+                ),
                 icon = Icons.Default.Tv,
-                badge = "4 / 4 • HOTOVO"
+                badge = s.t("4 / 4 • HOTOVO", "4 / 4 • READY", "4 / 4 • FERTIG", "4 / 4 • HOTOVO")
             )
         )
     }
@@ -157,7 +178,6 @@ fun OnboardingGuideDialog(
                         .padding(24.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    // Header Bar (Step Badge & Close button)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -184,7 +204,7 @@ fun OnboardingGuideDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Zavrieť sprievodcu",
+                                contentDescription = s.t("Zavrieť sprievodcu", "Close guide", "Anleitung schließen", "Zavřít průvodce"),
                                 tint = OnSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -193,7 +213,6 @@ fun OnboardingGuideDialog(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Animated Step Content
                     AnimatedContent(
                         targetState = currentStep,
                         transitionSpec = {
@@ -214,7 +233,6 @@ fun OnboardingGuideDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            // Hero Icon Box
                             Box(
                                 modifier = Modifier
                                     .size(76.dp)
@@ -268,11 +286,9 @@ fun OnboardingGuideDialog(
                                 textAlign = TextAlign.Center
                             )
 
-                            // Special Interactive Cards for Step 1 (Server vs Demo)
                             if (stepIndex == 1 || stepIndex == 3) {
                                 Spacer(modifier = Modifier.height(18.dp))
 
-                                // Button 1: Quick Demo
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -304,13 +320,13 @@ fun OnboardingGuideDialog(
 
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Vyskúšať verejné Demo (1-klik)",
+                                                text = s.t("Vyskúšať verejné Demo (1-klik)", "Try Public Demo (1-tap)", "Öffentliche Demo testen (1-Klick)", "Vyzkoušet veřejné Demo (1 klik)"),
                                                 color = OnSurface,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "Pripojí k demo.navidrome.org bez nutnosti servera",
+                                                text = s.t("Pripojí k demo.navidrome.org bez nutnosti servera", "Connects to demo.navidrome.org without a server", "Verbindet mit demo.navidrome.org ohne eigenen Server", "Připojí k demo.navidrome.org bez vlastního serveru"),
                                                 color = OnSurfaceVariant,
                                                 fontSize = 11.sp
                                             )
@@ -320,7 +336,6 @@ fun OnboardingGuideDialog(
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
-                                // Button 2: Own Server
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -352,13 +367,13 @@ fun OnboardingGuideDialog(
 
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Mám vlastný Navidrome server",
+                                                text = s.t("Mám vlastný Navidrome server", "I have my own Navidrome server", "Ich habe einen eigenen Navidrome-Server", "Mám vlastní Navidrome server"),
                                                 color = OnSurface,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "Zadať adresu, používateľa a heslo",
+                                                text = s.t("Zadať adresu, používateľa a heslo", "Enter server URL, username & password", "Server-URL, Benutzername & Passwort eingeben", "Zadat adresu, uživatele a heslo"),
                                                 color = OnSurfaceVariant,
                                                 fontSize = 11.sp
                                             )
@@ -371,7 +386,6 @@ fun OnboardingGuideDialog(
 
                     Spacer(modifier = Modifier.height(24.dp))
 
-                    // Step Dots Indicator
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
@@ -394,7 +408,6 @@ fun OnboardingGuideDialog(
 
                     Spacer(modifier = Modifier.height(20.dp))
 
-                    // Bottom Navigation Buttons
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -413,7 +426,7 @@ fun OnboardingGuideDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Späť")
+                                Text(s.t("Späť", "Back", "Zurück", "Zpět"))
                             }
                         } else {
                             TextButton(
@@ -422,7 +435,7 @@ fun OnboardingGuideDialog(
                                     contentColor = OnSurfaceVariant
                                 )
                             ) {
-                                Text("Preskočiť")
+                                Text(s.t("Preskočiť", "Skip", "Überspringen", "Přeskočit"))
                             }
                         }
 
@@ -434,7 +447,7 @@ fun OnboardingGuideDialog(
                                     contentColor = OnPrimary
                                 )
                             ) {
-                                Text("Ďalej")
+                                Text(s.t("Ďalej", "Next", "Weiter", "Další"))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
@@ -456,7 +469,7 @@ fun OnboardingGuideDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Začať počúvať")
+                                Text(s.t("Začať počúvať", "Start Listening", "Jetzt hören", "Začít poslouchat"))
                             }
                         }
                     }

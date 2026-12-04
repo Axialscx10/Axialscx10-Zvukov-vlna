@@ -57,8 +57,14 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Brightness4
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -107,6 +113,7 @@ import com.example.ui.theme.OnSecondaryContainer
 import com.example.ui.theme.OnSurface
 import com.example.ui.theme.OnSurfaceVariant
 import com.example.ui.theme.Outline
+import com.example.ui.theme.OutlineVariant
 import com.example.ui.theme.Primary
 import com.example.ui.theme.PrimaryContainer
 import com.example.ui.theme.Secondary
@@ -389,6 +396,7 @@ fun SoundWaveMainTopBar(
     onProfileClick: () -> Unit,
     onEqualizerQuickClick: () -> Unit
 ) {
+    val s = com.example.data.LocalAppStrings.current
     Surface(
         color = Surface.copy(alpha = 0.92f),
         shadowElevation = 4.dp,
@@ -430,7 +438,7 @@ fun SoundWaveMainTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Equalizer,
-                        contentDescription = "Ekvalizér A Zvukové Profily",
+                        contentDescription = s.equalizerTitle,
                         tint = Primary,
                         modifier = Modifier.size(22.dp)
                     )
@@ -442,8 +450,8 @@ fun SoundWaveMainTopBar(
                         .testTag("top_cast_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Cast,
-                        contentDescription = "Cast / Server",
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = s.navSettings,
                         tint = OnSurface,
                         modifier = Modifier.size(22.dp)
                     )
@@ -457,7 +465,7 @@ fun SoundWaveMainTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
-                            contentDescription = "Hľadať",
+                            contentDescription = s.t("Hľadať", "Search", "Suchen", "Hledat"),
                             tint = OnSurface,
                             modifier = Modifier.size(22.dp)
                         )
@@ -475,7 +483,7 @@ fun SoundWaveMainTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Person,
-                        contentDescription = "Profil / Obrazovky",
+                        contentDescription = s.t("Menu / Jazyk / Téma", "Menu / Language / Theme", "Menü / Sprache / Theme", "Menu / Jazyk / Motiv"),
                         tint = OnPrimary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -626,8 +634,8 @@ fun GlassMiniPlayerDock(
             .padding(horizontal = 8.dp, vertical = 3.dp)
             .shadow(16.dp, RoundedCornerShape(12.dp), spotColor = Color.Black)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF1B1A22)) // 100% solid opaque - zero bleed-through!
-            .border(1.dp, Color(0xFF2C2B36), RoundedCornerShape(12.dp))
+            .background(SurfaceContainerHigh) // Adapts to Dark, Light, and AMOLED themes!
+            .border(1.dp, OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
             .clickable { onDockClick() }
             .testTag("mini_player_dock")
     ) {
@@ -637,7 +645,7 @@ fun GlassMiniPlayerDock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
-                    .background(Color(0xFF262530))
+                    .background(SurfaceContainerHighest)
             ) {
                 Box(
                     modifier = Modifier
@@ -813,15 +821,22 @@ fun SoundWaveBottomNavBar(
     strings: com.example.data.AppStringsBundle? = null,
     onTabSelected: (AppScreen) -> Unit
 ) {
-    val s = strings ?: com.example.data.AppStrings.forLanguage("sk")
+    val s = strings ?: com.example.data.LocalAppStrings.current
     Surface(
-        color = Color(0xFF111015), // 100% solid opaque - zero bleed-through!
+        color = SurfaceContainerLowest, // Adapts to Dark, Light, and AMOLED themes!
         shadowElevation = 12.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .windowInsetsPadding(WindowInsets.navigationBars)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(OutlineVariant.copy(alpha = 0.35f))
+            )
+            Row(
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
                 .height(64.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp),
@@ -860,6 +875,7 @@ fun SoundWaveBottomNavBar(
                 onClick = { onTabSelected(AppScreen.UPGRADE_STREAMING) },
                 testTag = "nav_settings"
             )
+        }
         }
     }
 }
@@ -907,8 +923,13 @@ fun QuickScreenSwitcherModal(
     onOpenAutoEq: () -> Unit,
     onDismiss: () -> Unit,
     onLogout: (() -> Unit)? = null,
-    onOpenGuide: (() -> Unit)? = null
+    onOpenGuide: (() -> Unit)? = null,
+    currentThemeMode: String = "DARK",
+    currentLanguage: String = "SYSTEM",
+    onThemeModeChange: ((String) -> Unit)? = null,
+    onLanguageChange: ((String) -> Unit)? = null
 ) {
+    val s = com.example.data.LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -919,33 +940,172 @@ fun QuickScreenSwitcherModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "SoundWave • Prehľad obrazoviek",
+                text = s.t("SoundWave • Rýchle menu", "SoundWave • Quick Menu", "SoundWave • Schnellmenü", "SoundWave • Rychlé menu"),
                 color = Primary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.8.sp
             )
             Text(
-                text = "Rýchla navigácia medzi všetkými obrazovkami",
+                text = s.t("Téma, jazyk a navigácia", "Theme, Language & Navigation", "Theme, Sprache & Navigation", "Motiv, jazyk a navigace"),
                 color = OnSurface,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold
             )
+
+            // Instant Theme & Language Quick Controls right inside the Profile menu
+            if (onThemeModeChange != null || onLanguageChange != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceContainer)
+                        .border(1.dp, OutlineVariant.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (onThemeModeChange != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = null,
+                                tint = Primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = s.t("Téma aplikácie", "App Theme", "App-Theme", "Motiv aplikace"),
+                                color = OnSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        val quickThemes = listOf(
+                            Triple("DARK", s.t("Tmavý", "Dark", "Dunkel", "Tmavý"), Icons.Default.DarkMode),
+                            Triple("LIGHT", s.t("Svetlý", "Light", "Hell", "Světlý"), Icons.Default.LightMode),
+                            Triple("AMOLED", "Amoled", Icons.Default.Brightness4),
+                            Triple("SYSTEM", s.t("Systém", "System", "System", "Systém"), Icons.Default.BrightnessAuto)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            quickThemes.forEach { (mode, label, icon) ->
+                                val selected = currentThemeMode == mode
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) Primary.copy(alpha = 0.22f) else SurfaceContainerHigh)
+                                        .border(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) Primary else Color.Transparent,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { onThemeModeChange(mode) }
+                                        .padding(vertical = 8.dp, horizontal = 2.dp)
+                                        .testTag("quick_theme_${mode.lowercase()}"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = if (selected) Primary else OnSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        color = if (selected) Primary else OnSurface,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (onLanguageChange != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                tint = Primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${s.sectionLanguage} / Language",
+                                color = OnSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        val quickLanguages = listOf(
+                            Triple("SYSTEM", "Auto", "🌐"),
+                            Triple("en", "EN", "🇬🇧"),
+                            Triple("de", "DE", "🇩🇪"),
+                            Triple("sk", "SK", "🇸🇰"),
+                            Triple("cs", "CS", "🇨🇿")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            quickLanguages.forEach { (code, label, flag) ->
+                                val selected = currentLanguage.equals(code, ignoreCase = true)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) Primary.copy(alpha = 0.22f) else SurfaceContainerHigh)
+                                        .border(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) Primary else Color.Transparent,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { onLanguageChange(code) }
+                                        .padding(vertical = 8.dp, horizontal = 2.dp)
+                                        .testTag("quick_lang_${code.lowercase()}"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(text = flag, fontSize = 16.sp)
+                                    Text(
+                                        text = label,
+                                        color = if (selected) Primary else OnSurface,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
 
             val items = listOf(
-                Triple(AppScreen.HOME, "1. Domov (Rýchly výber & mixy)", Icons.Default.Home),
-                Triple(AppScreen.EXPLORE, "2. Objavuj (Hľadanie v Navidrome)", Icons.Default.Explore),
-                Triple(AppScreen.LIBRARY, "3. Knižnica (Kolekcia & zoznamy)", Icons.Default.LibraryMusic),
-                Triple(AppScreen.NOW_PLAYING, "4. Práve hrá (Texty & fronta)", Icons.Default.PlayArrow),
-                Triple(AppScreen.EQUALIZER, "5. 10-Pásmový Ekvalizér & DSP", Icons.Default.Equalizer),
-                Triple(AppScreen.UPGRADE_STREAMING, "6. Kvalita streamovania & ffmpeg", Icons.Default.Tune),
-                Triple(AppScreen.SERVER_LOGIN, "7. Pripojenie k Navidrome (Prihlásenie)", Icons.Default.Dns)
+                Triple(AppScreen.HOME, s.t("1. Domov (Rýchly výber & mixy)", "1. Home (Quick picks & mixes)", "1. Start (Schnellauswahl & Mixe)", "1. Domů (Rychlý výběr & mixy)"), Icons.Default.Home),
+                Triple(AppScreen.EXPLORE, s.t("2. Objavuj (Hľadanie v Navidrome)", "2. Explore (Search in Navidrome)", "2. Entdecken (Suche in Navidrome)", "2. Objevuj (Hledání v Navidrome)"), Icons.Default.Explore),
+                Triple(AppScreen.LIBRARY, s.t("3. Knižnica (Kolekcia & zoznamy)", "3. Library (Collection & playlists)", "3. Mediathek (Sammlung & Playlists)", "3. Knihovna (Kolekce & seznamy)"), Icons.Default.LibraryMusic),
+                Triple(AppScreen.NOW_PLAYING, s.t("4. Práve hrá (Texty & fronta)", "4. Now Playing (Lyrics & queue)", "4. Wiedergabe (Songtext & Warteschlange)", "4. Právě hraje (Texty & fronta)"), Icons.Default.PlayArrow),
+                Triple(AppScreen.EQUALIZER, s.t("5. 10-Pásmový Ekvalizér & DSP", "5. 10-Band Equalizer & DSP", "5. 10-Band Equalizer & DSP", "5. 10pásmový Ekvalizér & DSP"), Icons.Default.Equalizer),
+                Triple(AppScreen.UPGRADE_STREAMING, s.t("6. Nastavenia & kvalita streamu", "6. Settings & Streaming Quality", "6. Einstellungen & Streaming-Qualität", "6. Nastavení & kvalita streamu"), Icons.Default.Tune),
+                Triple(AppScreen.SERVER_LOGIN, s.t("7. Pripojenie k Navidrome (Prihlásenie)", "7. Navidrome Connection (Sign In)", "7. Navidrome-Verbindung (Anmeldung)", "7. Připojení k Navidrome (Přihlášení)"), Icons.Default.Dns)
             )
 
             items.forEach { (screen, label, icon) ->
@@ -979,7 +1139,7 @@ fun QuickScreenSwitcherModal(
                     }
                     if (isCurrent) {
                         Text(
-                            text = "AKTÍVNE",
+                            text = s.t("AKTÍVNE", "ACTIVE", "AKTIV", "AKTIVNÍ"),
                             color = PrimaryContainer,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -988,7 +1148,6 @@ fun QuickScreenSwitcherModal(
                 }
             }
 
-            // Direct trigger for 10th screen: AutoEQ Modal on top of Equalizer
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1010,14 +1169,14 @@ fun QuickScreenSwitcherModal(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "8. AutoEQ Kalibrácia slúchadiel (Modal)",
+                        text = "8. ${s.autoEqTitle}",
                         color = OnSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
                 Text(
-                    text = "OTVORIŤ",
+                    text = s.t("OTVORIŤ", "OPEN", "ÖFFNEN", "OTEVŘÍT"),
                     color = SecondaryFixed,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
@@ -1042,7 +1201,7 @@ fun QuickScreenSwitcherModal(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Sprievodca aplikáciou (Manuál)",
+                        text = s.t("Sprievodca aplikáciou (Manuál)", "App Guide (Manual)", "App-Anleitung (Handbuch)", "Průvodce aplikací (Manuál)"),
                         color = OnSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
@@ -1068,7 +1227,7 @@ fun QuickScreenSwitcherModal(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Odhlásiť sa zo servera",
+                        text = s.serverLogoutButton,
                         color = OnSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
@@ -1097,7 +1256,10 @@ fun TrackActionsBottomSheet(
     onOpenArtist: (() -> Unit)? = null,
     onOpenAlbum: (() -> Unit)? = null
 ) {
-    val cleanArtist = com.example.data.cleanArtistName(track.artist).ifBlank { "Neznámy interpret" }
+    val s = com.example.data.LocalAppStrings.current
+    val cleanArtist = com.example.data.cleanArtistName(track.artist).ifBlank {
+        s.t("Neznámy interpret", "Unknown Artist", "Unbekannter Künstler", "Neznámý interpret")
+    }
     val cleanAlbum = com.example.data.cleanAlbumName(track.album)
 
     ModalBottomSheet(
@@ -1114,7 +1276,6 @@ fun TrackActionsBottomSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header: Track preview
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1174,8 +1335,8 @@ fun TrackActionsBottomSheet(
             if (onOpenArtist != null) {
                 TrackActionRow(
                     icon = Icons.Default.Person,
-                    title = "Prejsť na interpreta: $cleanArtist",
-                    subtitle = "Zobraziť všetky albumy a skladby kapely / interpreta",
+                    title = s.t("Prejsť na interpreta: $cleanArtist", "Go to artist: $cleanArtist", "Zum Künstler: $cleanArtist", "Přejít na interpreta: $cleanArtist"),
+                    subtitle = s.t("Zobraziť všetky albumy a skladby interpreta", "View all albums and tracks by this artist", "Alle Alben und Titel dieses Künstlers anzeigen", "Zobrazit všechna alba a skladby interpreta"),
                     iconTint = SecondaryFixed,
                     onClick = {
                         onOpenArtist()
@@ -1187,8 +1348,8 @@ fun TrackActionsBottomSheet(
             if (onOpenAlbum != null && cleanAlbum.isNotBlank()) {
                 TrackActionRow(
                     icon = Icons.Default.Album,
-                    title = "Prejsť na album: $cleanAlbum",
-                    subtitle = "Otvoriť celý album tejto skladby",
+                    title = s.t("Prejsť na album: $cleanAlbum", "Go to album: $cleanAlbum", "Zum Album: $cleanAlbum", "Přejít na album: $cleanAlbum"),
+                    subtitle = s.t("Otvoriť celý album tejto skladby", "Open the full album for this track", "Das gesamte Album dieses Titels öffnen", "Otevřít celé album této skladby"),
                     iconTint = PrimaryContainer,
                     onClick = {
                         onOpenAlbum()
@@ -1197,11 +1358,10 @@ fun TrackActionsBottomSheet(
                 )
             }
 
-            // Actions
             TrackActionRow(
                 icon = Icons.Default.PlayArrow,
-                title = "Prehrať teraz",
-                subtitle = "Spustiť okamžité prehrávanie",
+                title = s.t("Prehrať teraz", "Play now", "Jetzt abspielen", "Přehrát nyní"),
+                subtitle = s.t("Spustiť okamžité prehrávanie", "Start playing immediately", "Wiedergabe sofort starten", "Spustit okamžité přehrávání"),
                 iconTint = Primary,
                 onClick = {
                     onPlayNow()
@@ -1210,9 +1370,9 @@ fun TrackActionsBottomSheet(
             )
 
             TrackActionRow(
-                icon = Icons.Default.QueueMusic,
-                title = "Prehrať ako nasledujúcu",
-                subtitle = "Zaradiť hneď za práve hrajúcu skladbu",
+                icon = Icons.AutoMirrored.Filled.QueueMusic,
+                title = s.t("Prehrať ako nasledujúcu", "Play next", "Als Nächstes abspielen", "Přehrát jako následující"),
+                subtitle = s.t("Zaradiť hneď za práve hrajúcu skladbu", "Queue right after the current track", "Direkt nach dem aktuellen Titel einreihen", "Zařadit hned za právě hrající skladbu"),
                 iconTint = PrimaryContainer,
                 onClick = {
                     onPlayNext()
@@ -1221,9 +1381,9 @@ fun TrackActionsBottomSheet(
             )
 
             TrackActionRow(
-                icon = Icons.Default.PlaylistAdd,
-                title = "Pridať na koniec poradia",
-                subtitle = "Zaradiť na koniec aktuálneho zoznamu",
+                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                title = s.t("Pridať na koniec poradia", "Add to queue", "Zur Warteschlange hinzufügen", "Přidat na konec fronty"),
+                subtitle = s.t("Zaradiť na koniec aktuálneho zoznamu", "Append to the end of the current queue", "Ans Ende der aktuellen Warteschlange anfügen", "Zařadit na konec aktuální fronty"),
                 iconTint = SecondaryFixed,
                 onClick = {
                     onAddToQueue()
@@ -1234,8 +1394,8 @@ fun TrackActionsBottomSheet(
             if (isDownloaded) {
                 TrackActionRow(
                     icon = Icons.Default.Delete,
-                    title = "Odstrániť zo stiahnutých",
-                    subtitle = "Uvoľniť miesto v pamäti telefónu",
+                    title = s.t("Odstrániť zo stiahnutých", "Remove download", "Download entfernen", "Odstranit ze stažených"),
+                    subtitle = s.t("Uvoľniť miesto v pamäti zariadenia", "Free up storage on your device", "Speicherplatz auf dem Gerät freigeben", "Uvolnit místo v paměti zařízení"),
                     iconTint = Primary,
                     onClick = {
                         onDeleteDownload()
@@ -1245,8 +1405,16 @@ fun TrackActionsBottomSheet(
             } else {
                 TrackActionRow(
                     icon = if (isDownloading) Icons.Default.DownloadDone else Icons.Default.Download,
-                    title = if (isDownloading) "Sťahuje sa do pamäte…" else "Stiahnuť na offline počúvanie",
-                    subtitle = if (isDownloading) "Počkajte na stiahnutie" else "Uložiť skladbu na počúvanie bez internetu",
+                    title = if (isDownloading) {
+                        s.t("Sťahuje sa do pamäte…", "Downloading…", "Wird heruntergeladen…", "Stahuje se do paměti…")
+                    } else {
+                        s.t("Stiahnuť na offline počúvanie", "Download for offline playback", "Für Offline-Wiedergabe herunterladen", "Stáhnout pro offline poslech")
+                    },
+                    subtitle = if (isDownloading) {
+                        s.t("Počkajte na stiahnutie", "Please wait for download to finish", "Bitte warten, bis der Download abgeschlossen ist", "Počkejte na dokončení stahování")
+                    } else {
+                        s.t("Uložiť skladbu na počúvanie bez internetu", "Save track to listen without internet", "Titel zum Hören ohne Internet speichern", "Uložit skladbu pro poslech bez internetu")
+                    },
                     iconTint = if (isDownloading) SecondaryFixed else PrimaryContainer,
                     onClick = {
                         if (!isDownloading) {
@@ -1259,8 +1427,16 @@ fun TrackActionsBottomSheet(
 
             TrackActionRow(
                 icon = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                title = if (isLiked) "Odstrániť z obľúbených" else "Pridať do obľúbených",
-                subtitle = if (isLiked) "Odobrať hviezdičku na serveri" else "Označiť srdiečkom / hviezdičkou",
+                title = if (isLiked) {
+                    s.t("Odstrániť z obľúbených", "Remove from favorites", "Aus Favoriten entfernen", "Odstranit z oblíbených")
+                } else {
+                    s.t("Pridať do obľúbených", "Add to favorites", "Zu Favoriten hinzufügen", "Přidat do oblíbených")
+                },
+                subtitle = if (isLiked) {
+                    s.t("Odobrať hviezdičku na serveri", "Unstar on server", "Markierung auf dem Server entfernen", "Odebrat hvězdičku na serveru")
+                } else {
+                    s.t("Označiť srdiečkom / hviezdičkou", "Mark with heart / star", "Mit Herz / Stern markieren", "Označit srdíčkem / hvězdičkou")
+                },
                 iconTint = if (isLiked) PrimaryContainer else OnSurfaceVariant,
                 onClick = {
                     onToggleLike()
@@ -1270,8 +1446,8 @@ fun TrackActionsBottomSheet(
 
             TrackActionRow(
                 icon = Icons.Default.Share,
-                title = "Zdieľať skladbu",
-                subtitle = "Odoslať názov a interpreta do inej aplikácie",
+                title = s.t("Zdieľať skladbu", "Share track", "Titel teilen", "Sdílet skladbu"),
+                subtitle = s.t("Odoslať názov a interpreta do inej aplikácie", "Send title and artist to another app", "Titel und Künstler an eine andere App senden", "Odeslat název a interpreta do jiné aplikace"),
                 iconTint = OnSurface,
                 onClick = {
                     onShare()
@@ -1338,6 +1514,7 @@ fun SleepTimerBottomSheet(
     onDismiss: () -> Unit,
     onSelectOption: (SleepTimerOption) -> Unit
 ) {
+    val s = com.example.data.LocalAppStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1371,13 +1548,13 @@ fun SleepTimerBottomSheet(
                 }
                 Column {
                     Text(
-                        text = "Časovač spánku",
+                        text = s.sleepTimerTitle,
                         color = OnSurface,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Automatické pozastavenie po vybranom čase",
+                        text = s.t("Automatické pozastavenie po vybranom čase", "Automatically pause playback after selected time", "Wiedergabe nach der gewählten Zeit automatisch pausieren", "Automatické pozastavení po zvoleném čase"),
                         color = OnSurfaceVariant,
                         fontSize = 12.sp
                     )
@@ -1398,7 +1575,7 @@ fun SleepTimerBottomSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Aktívny odpočet:",
+                        text = s.t("Aktívny odpočet:", "Active countdown:", "Aktiver Countdown:", "Aktivní odpočet:"),
                         color = OnSurface,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
@@ -1416,6 +1593,14 @@ fun SleepTimerBottomSheet(
 
             SleepTimerOption.values().forEach { option ->
                 val isSelected = currentOption == option
+                val optionLabel = when (option) {
+                    SleepTimerOption.OFF -> s.t("Vypnuté", "Off", "Aus", "Vypnuto")
+                    SleepTimerOption.MIN_15 -> s.t("15 minút", "15 minutes", "15 Minuten", "15 minut")
+                    SleepTimerOption.MIN_30 -> s.t("30 minút", "30 minutes", "30 Minuten", "30 minut")
+                    SleepTimerOption.MIN_45 -> s.t("45 minút", "45 minutes", "45 Minuten", "45 minut")
+                    SleepTimerOption.MIN_60 -> s.t("60 minút", "60 minutes", "60 Minuten", "60 minut")
+                    SleepTimerOption.END_OF_TRACK -> s.t("Na konci skladby", "End of track", "Ende des Titels", "Na konci skladby")
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1427,7 +1612,7 @@ fun SleepTimerBottomSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = option.label,
+                        text = optionLabel,
                         color = if (isSelected) Primary else OnSurface,
                         fontSize = 14.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
@@ -1435,7 +1620,7 @@ fun SleepTimerBottomSheet(
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Default.Check,
-                            contentDescription = "Zvolené",
+                            contentDescription = s.t("Zvolené", "Selected", "Ausgewählt", "Vybráno"),
                             tint = PrimaryContainer,
                             modifier = Modifier.size(20.dp)
                         )
