@@ -1,6 +1,8 @@
 package com.example.playback
 
 import android.app.ActivityManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -10,17 +12,18 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -37,9 +40,11 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
+import com.example.R
 import com.example.data.OfflineManager
 import com.example.data.SettingsStore
 import com.example.data.SleepTimerOption
+import com.example.data.SoundWaveCatalog
 import com.example.data.SubsonicApi
 import com.example.data.TrackItem
 import com.example.isTelevision
@@ -48,6 +53,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.Executors
 
@@ -157,31 +163,48 @@ class PlaybackService : MediaSessionService() {
     private var audioManager: AudioManager? = null
     private var connectivityManager: ConnectivityManager? = null
     private var focusRequest: AudioFocusRequest? = null
-    private var hasAudioFocus: Boolean = false
-    private var resumeOnFocusGain: Boolean = false
+    @Volatile private var hasAudioFocus: Boolean = false
+    @Volatile private var isDucked: Boolean = false
+    @Volatile private var resumeOnFocusGain: Boolean = false
+    @Volatile private var isDestroyed: Boolean = false
     private var isTvOrLowRam: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
-    private var pendingNetworkRecovery: Boolean = false
-    private var networkRecoveryAttempts: Int = 0
-    private var stallReconnects: Int = 0
+    @Volatile private var pendingNetworkRecovery: Boolean = false
+    @Volatile private var networkRecoveryAttempts: Int = 0
+    @Volatile private var stallReconnects: Int = 0
     private var lastStallBufferedPosMs: Long = 0L
 
+    private fun runOnIo(block: () -> Unit) {
+        if (isDestroyed || ioExecutor.isShutdown) return
+        try {
+            ioExecutor.execute {
+                if (!isDestroyed) {
+                    try {
+                        block()
+                    } catch (_: Throwable) {}
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
     private val networkRetryRunnable = Runnable {
-        attemptNetworkRecovery("delayed_retry")
+        if (!isDestroyed) attemptNetworkRecovery("delayed_retry")
     }
 
     private val bufferingWatchdogRunnable = Runnable {
-        checkBufferingStall()
+        if (!isDestroyed) checkBufferingStall()
     }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            ioExecutor.execute { MediaCacheManager.evictIdleConnections() }
+            if (isDestroyed) return
+            runOnIo { MediaCacheManager.evictIdleConnections() }
             networkRecoveryAttempts = 0
             stallReconnects = 0
             mainHandler.post {
+                if (isDestroyed || !::player.isInitialized) return@post
                 if (pendingNetworkRecovery) {
                     attemptNetworkRecovery("network_available")
                 }
@@ -190,55 +213,56 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            if (isDestroyed) return
             if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                 pendingNetworkRecovery
             ) {
-                ioExecutor.execute { MediaCacheManager.evictIdleConnections() }
+                runOnIo { MediaCacheManager.evictIdleConnections() }
                 mainHandler.post {
+                    if (isDestroyed || !::player.isInitialized) return@post
                     attemptNetworkRecovery("network_validated")
                 }
             }
         }
 
         override fun onLost(network: Network) {
-            ioExecutor.execute { MediaCacheManager.evictIdleConnections() }
+            if (isDestroyed) return
+            runOnIo { MediaCacheManager.evictIdleConnections() }
         }
     }
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (isDestroyed || !::player.isInitialized) return@OnAudioFocusChangeListener
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 hasAudioFocus = false
+                isDucked = false
                 resumeOnFocusGain = false
                 cancelNetworkRecovery()
                 cancelBufferingWatchdog()
-                if (::player.isInitialized && player.isPlaying) {
+                if (player.isPlaying || player.playWhenReady) {
                     player.pause()
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 hasAudioFocus = false
-                if (::player.isInitialized) {
-                    resumeOnFocusGain = player.isPlaying || player.playWhenReady
-                    if (player.isPlaying) {
-                        player.pause()
-                    }
+                isDucked = false
+                resumeOnFocusGain = player.isPlaying || player.playWhenReady
+                if (player.isPlaying || player.playWhenReady) {
+                    player.pause()
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (::player.isInitialized) {
-                    val ducked = (AudioEffectsManager.computePlayerVolume() * 0.35f).coerceIn(0.1f, 1.0f)
-                    player.volume = ducked
-                }
+                isDucked = true
+                applyPlayerVolume()
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasAudioFocus = true
-                if (::player.isInitialized) {
-                    applyPlayerVolume()
-                    if (resumeOnFocusGain) {
-                        resumeOnFocusGain = false
-                        player.play()
-                    }
+                isDucked = false
+                applyPlayerVolume()
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    player.play()
                 }
             }
         }
@@ -274,6 +298,18 @@ class PlaybackService : MediaSessionService() {
 
         val retryPolicy = object : DefaultLoadErrorHandlingPolicy(8) {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val ex = loadErrorInfo.exception
+                if (ex is ParserException ||
+                    ex is FileNotFoundException ||
+                    ex is HttpDataSource.CleartextNotPermittedException
+                ) {
+                    return C.TIME_UNSET
+                }
+                if (ex is HttpDataSource.InvalidResponseCodeException &&
+                    ex.responseCode in setOf(400, 401, 403, 404, 410)
+                ) {
+                    return C.TIME_UNSET
+                }
                 val backoff = ((loadErrorInfo.errorCount - 1).coerceAtLeast(0) * 1000L).coerceIn(800L, 5_000L)
                 return if (loadErrorInfo.errorCount <= 8) backoff else C.TIME_UNSET
             }
@@ -315,11 +351,12 @@ class PlaybackService : MediaSessionService() {
 
         val settings = SettingsStore(this)
         TrackPrefetchManager.enabled = settings.getBoolean(SettingsStore.KEY_PREFETCH_NEXT_TRACKS, true)
+        loadPersistedAudioEffects(settings)
 
         applyPlayerVolume()
         AudioEffectsManager.setPlayerVolumeListener { _ ->
             mainHandler.post {
-                if (::player.isInitialized) {
+                if (!isDestroyed && ::player.isInitialized) {
                     applyPlayerVolume()
                 }
             }
@@ -345,7 +382,10 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady) {
-                    ensureAudioFocus()
+                    if (!ensureAudioFocus()) {
+                        player.pause()
+                        return
+                    }
                     applyPlayerVolume()
                     AudioEffectsManager.onPlaybackResumed()
                     if (player.playbackState == Player.STATE_BUFFERING) {
@@ -357,6 +397,9 @@ class PlaybackService : MediaSessionService() {
                 } else {
                     cancelNetworkRecovery()
                     cancelBufferingWatchdog()
+                    if (!resumeOnFocusGain) {
+                        abandonSmartAudioFocus()
+                    }
                 }
             }
 
@@ -380,13 +423,19 @@ class PlaybackService : MediaSessionService() {
                     }
                     Player.STATE_ENDED, Player.STATE_IDLE -> {
                         cancelBufferingWatchdog()
+                        if (playbackState == Player.STATE_ENDED) {
+                            abandonSmartAudioFocus()
+                        }
                     }
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
-                    ensureAudioFocus()
+                    if (!ensureAudioFocus()) {
+                        player.pause()
+                        return
+                    }
                     applyPlayerVolume()
                 } else {
                     AudioMeterBus.resetLevels()
@@ -508,7 +557,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun checkBufferingStall() {
-        if (!::player.isInitialized ||
+        if (isDestroyed ||
+            !::player.isInitialized ||
             player.playbackState != Player.STATE_BUFFERING ||
             !player.playWhenReady ||
             player.mediaItemCount == 0
@@ -516,19 +566,41 @@ class PlaybackService : MediaSessionService() {
             return
         }
         val currentKey = player.currentMediaItem?.localConfiguration?.customCacheKey.orEmpty()
-        if (currentKey.isNotBlank() && MediaCacheManager.isFullyCached(this, currentKey)) {
+        val currentBuffered = player.bufferedPosition
+        if (currentKey.isNotBlank()) {
+            runOnIo {
+                val cached = MediaCacheManager.isFullyCached(this, currentKey)
+                mainHandler.post {
+                    if (!cached) {
+                        handleBufferingStallOnMain(currentBuffered)
+                    }
+                }
+            }
+        } else {
+            handleBufferingStallOnMain(currentBuffered)
+        }
+    }
+
+    private fun handleBufferingStallOnMain(observedBufferedMs: Long) {
+        if (isDestroyed ||
+            !::player.isInitialized ||
+            player.playbackState != Player.STATE_BUFFERING ||
+            !player.playWhenReady ||
+            player.mediaItemCount == 0
+        ) {
             return
         }
-        val currentBuffered = player.bufferedPosition
-        val madeProgress = currentBuffered > lastStallBufferedPosMs + 500L
+        val madeProgress = observedBufferedMs > lastStallBufferedPosMs + 500L
         if (!madeProgress && hasInternet() && stallReconnects < MAX_STALL_RECONNECTS) {
             stallReconnects++
-            ioExecutor.execute { MediaCacheManager.evictIdleConnections() }
+            runOnIo { MediaCacheManager.evictIdleConnections() }
             val idx = player.currentMediaItemIndex.coerceIn(0, player.mediaItemCount - 1)
             val pos = player.currentPosition.coerceAtLeast(0L)
             player.seekTo(idx, pos)
             player.prepare()
             player.play()
+            // Re-arm watchdog so a second consecutive stall is also caught
+            armBufferingWatchdog()
         } else if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
             armBufferingWatchdog()
         }
@@ -578,7 +650,10 @@ class PlaybackService : MediaSessionService() {
         }
         val idx = player.currentMediaItemIndex.coerceIn(0, player.mediaItemCount - 1)
         val pos = player.currentPosition.coerceAtLeast(0L)
-        ensureAudioFocus()
+        if (!ensureAudioFocus()) {
+            cancelNetworkRecovery()
+            return
+        }
         player.seekTo(idx, pos)
         player.prepare()
         player.play()
@@ -593,11 +668,25 @@ class PlaybackService : MediaSessionService() {
     private fun registerNetworkMonitor() {
         val cm = connectivityManager ?: return
         try {
-            val req = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
-            cm.registerNetworkCallback(req, networkCallback)
+            cm.registerDefaultNetworkCallback(networkCallback)
         } catch (_: Throwable) {}
+    }
+
+    private fun loadPersistedAudioEffects(settings: SettingsStore) {
+        val savedPreset = settings.getString(SettingsStore.KEY_EQ_PRESET, "Audiofil Flat (Referenčný)")
+        val defaultBands = SoundWaveCatalog.eqPresets[savedPreset] ?: List(10) { 0f }
+        val savedBands = settings.loadEqBands(defaultBands)
+        val master = settings.getBoolean(SettingsStore.KEY_EQ_MASTER, false)
+        val preamp = settings.getFloat(SettingsStore.KEY_EQ_PREAMP, 0.0f)
+        val autoGain = settings.getBoolean(SettingsStore.KEY_AUTO_GAIN, false)
+        val rgEnabled = settings.getBoolean(SettingsStore.KEY_REPLAY_GAIN_ENABLED, false)
+        val rgPreamp = settings.getFloat(SettingsStore.KEY_REPLAY_GAIN_PREAMP, 0.0f)
+        val rgMode = settings.getString(SettingsStore.KEY_REPLAY_GAIN_MODE, "Album Gain (Zachová dynamiku)")
+
+        AudioEffectsManager.setAutoGainEnabled(autoGain)
+        AudioEffectsManager.setBands(savedBands, preamp)
+        AudioEffectsManager.setReplayGain(rgEnabled, rgPreamp, rgMode)
+        AudioEffectsManager.setMasterEnabled(master)
     }
 
     private fun syncReplayGainFromMediaItem(mediaItem: MediaItem?) {
@@ -608,15 +697,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun applyPlayerVolume() {
-        if (!::player.isInitialized) return
-        val targetVol = AudioEffectsManager.computePlayerVolume().coerceIn(0.1f, 1.0f)
+        if (isDestroyed || !::player.isInitialized) return
+        val baseVol = AudioEffectsManager.computePlayerVolume().coerceIn(0.1f, 1.0f)
+        val targetVol = if (isDucked) (baseVol * 0.35f).coerceIn(0.08f, 1.0f) else baseVol
         if (kotlin.math.abs(player.volume - targetVol) > 0.001f) {
             player.volume = targetVol
         }
     }
 
-    private fun ensureAudioFocus() {
-        val am = audioManager ?: return
+    private fun ensureAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        if (hasAudioFocus) return true
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -643,12 +734,16 @@ class PlaybackService : MediaSessionService() {
                 )
                 hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
             }
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+            return true
+        }
+        return hasAudioFocus
     }
 
     private fun abandonSmartAudioFocus() {
         val am = audioManager ?: return
         hasAudioFocus = false
+        isDucked = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 focusRequest?.let { am.abandonAudioFocusRequest(it) }
@@ -660,24 +755,77 @@ class PlaybackService : MediaSessionService() {
         } catch (_: Throwable) {}
     }
 
+    private fun promoteForegroundForWidgetAction() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null && nm.getNotificationChannel(WIDGET_CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        WIDGET_CHANNEL_ID,
+                        "SoundWave Prehrávanie",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply { setShowBadge(false) }
+                )
+            }
+            val openAppIntent = PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val notification = NotificationCompat.Builder(this, WIDGET_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_widget_music)
+                .setContentTitle("SoundWave")
+                .setContentText("Obnovujem prehrávanie…")
+                .setContentIntent(openAppIntent)
+                .setSilent(true)
+                .build()
+            startForeground(WIDGET_WAKE_NOTIFICATION_ID, notification)
+        } catch (_: Throwable) {}
+    }
+
+    private fun stopWidgetForegroundNotification() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {}
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        val isWidgetAction = action == SoundWaveWidgetProvider.ACTION_PLAY_PAUSE ||
+            action == SoundWaveWidgetProvider.ACTION_PREV ||
+            action == SoundWaveWidgetProvider.ACTION_NEXT
+        if (isWidgetAction) {
+            // Satisfy Android 8+ startForegroundService() 5-second contract before any pause/stopSelf branch
+            promoteForegroundForWidgetAction()
+        }
         if (action != null && ::player.isInitialized) {
             when (action) {
                 SoundWaveWidgetProvider.ACTION_PLAY_PAUSE -> {
                     if (player.isPlaying) {
                         player.pause()
+                        stopWidgetForegroundNotification()
                     } else {
                         if (player.mediaItemCount == 0) {
                             restoreSavedQueueIntoPlayer()
                         }
                         if (player.mediaItemCount > 0) {
-                            ensureAudioFocus()
-                            if (player.playbackState == Player.STATE_IDLE) {
-                                player.prepare()
+                            if (ensureAudioFocus()) {
+                                if (player.playbackState == Player.STATE_IDLE) {
+                                    player.prepare()
+                                }
+                                player.play()
+                            } else {
+                                stopWidgetForegroundNotification()
                             }
-                            player.play()
                         } else {
+                            stopWidgetForegroundNotification()
                             stopSelf(startId)
                         }
                     }
@@ -688,18 +836,22 @@ class PlaybackService : MediaSessionService() {
                         restoreSavedQueueIntoPlayer()
                     }
                     if (player.mediaItemCount > 0) {
-                        ensureAudioFocus()
-                        if (player.hasPreviousMediaItem()) {
-                            player.seekToPreviousMediaItem()
+                        if (ensureAudioFocus()) {
+                            if (player.hasPreviousMediaItem()) {
+                                player.seekToPreviousMediaItem()
+                            } else {
+                                player.seekTo(0L)
+                            }
+                            if (!player.isPlaying) {
+                                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                                player.play()
+                            }
                         } else {
-                            player.seekTo(0L)
-                        }
-                        if (!player.isPlaying) {
-                            if (player.playbackState == Player.STATE_IDLE) player.prepare()
-                            player.play()
+                            stopWidgetForegroundNotification()
                         }
                         notifyWidgetUpdate()
                     } else {
+                        stopWidgetForegroundNotification()
                         stopSelf(startId)
                     }
                 }
@@ -708,16 +860,20 @@ class PlaybackService : MediaSessionService() {
                         restoreSavedQueueIntoPlayer()
                     }
                     if (player.mediaItemCount > 0) {
-                        ensureAudioFocus()
-                        if (player.hasNextMediaItem()) {
-                            player.seekToNextMediaItem()
-                        }
-                        if (!player.isPlaying) {
-                            if (player.playbackState == Player.STATE_IDLE) player.prepare()
-                            player.play()
+                        if (ensureAudioFocus()) {
+                            if (player.hasNextMediaItem()) {
+                                player.seekToNextMediaItem()
+                            }
+                            if (!player.isPlaying) {
+                                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                                player.play()
+                            }
+                        } else {
+                            stopWidgetForegroundNotification()
                         }
                         notifyWidgetUpdate()
                     } else {
+                        stopWidgetForegroundNotification()
                         stopSelf(startId)
                     }
                 }
@@ -733,12 +889,14 @@ class PlaybackService : MediaSessionService() {
         val offline = OfflineManager(this)
         val lastTrack = settings.loadLastTrack() ?: return
         val lastQueue = settings.loadLastQueue().ifEmpty { listOf(lastTrack) }
-        val lastIdx = settings.loadLastQueueIndex().coerceIn(0, lastQueue.lastIndex)
+        val savedIdx = settings.loadLastQueueIndex().coerceIn(0, lastQueue.lastIndex)
         val lastPos = settings.loadLastPositionMs().coerceAtLeast(0L)
 
         val api = creds?.let { SubsonicApi(it.url, it.username, it.token, it.salt) }
         val backendCodec = settings.getString(SettingsStore.KEY_BACKEND_CODEC, "FLAC Stream")
         val opusRate = settings.getString(SettingsStore.KEY_OPUS_BITRATE, "320k")
+        val cellularTranscode = settings.getBoolean(SettingsStore.KEY_CELLULAR_TRANSCODING, false)
+        val loginTranscode = settings.getString(SettingsStore.KEY_LOGIN_TRANSCODE, "Pôvodná kvalita (Direct Stream)")
         val rate = when (opusRate) {
             "64k" -> 64
             "128k" -> 128
@@ -746,21 +904,29 @@ class PlaybackService : MediaSessionService() {
             "256k" -> 256
             else -> 320
         }
-        val format: String? = when (backendCodec) {
-            "MP3 (LAME)" -> "mp3"
-            "Opus (libopus)" -> "opus"
-            "Ogg Vorbis" -> "ogg"
-            else -> "raw"
+        val (format, bitRate) = when {
+            cellularTranscode -> "mp3" to minOf(rate, 320)
+            backendCodec == "MP3 (LAME)" -> "mp3" to minOf(rate, 320)
+            backendCodec == "Opus (libopus)" -> "opus" to rate
+            backendCodec == "Ogg Vorbis" -> "ogg" to rate
+            loginTranscode.contains("192", ignoreCase = true) -> "opus" to 192
+            loginTranscode.contains("320", ignoreCase = true) -> "mp3" to 320
+            else -> "raw" to null
         }
-        val bitRate: Int? = if (format == "raw") null else if (format == "mp3") minOf(rate, 320) else rate
 
-        val items = lastQueue.mapNotNull { t ->
+        val items = ArrayList<MediaItem>(lastQueue.size)
+        var remappedIdx = 0
+        lastQueue.forEachIndexed { origIdx, t ->
             val localPath = offline.getLocalFileUri(t.id)
             val uri = when {
                 localPath != null -> Uri.fromFile(File(localPath))
                 api != null -> Uri.parse(api.streamUrl(t.id, format, bitRate))
                 else -> null
-            } ?: return@mapNotNull null
+            } ?: return@forEachIndexed
+
+            if (origIdx == savedIdx) {
+                remappedIdx = items.size
+            }
 
             val extras = Bundle().apply {
                 putString("badge", t.badge)
@@ -774,12 +940,10 @@ class PlaybackService : MediaSessionService() {
                 if (t.replayGainTrackDb != null) putFloat("rgTrack", t.replayGainTrackDb)
                 if (t.replayGainAlbumDb != null) putFloat("rgAlbum", t.replayGainAlbumDb)
             }
-            val coverUrl = api?.resolveCoverUrl(t.coverArtId, t.imageUrl, 360) ?: t.imageUrl
             val metadata = MediaMetadata.Builder()
                 .setTitle(t.title)
                 .setArtist(t.artist)
                 .setAlbumTitle(t.album)
-                .setArtworkUri(if (coverUrl.isBlank()) null else Uri.parse(coverUrl))
                 .setExtras(extras)
                 .build()
 
@@ -790,11 +954,11 @@ class PlaybackService : MediaSessionService() {
             if (localPath == null) {
                 builder.setCustomCacheKey(MediaCacheManager.buildTrackCacheKey(t.id, format, bitRate))
             }
-            builder.build()
+            items.add(builder.build())
         }
 
         if (items.isNotEmpty()) {
-            player.setMediaItems(items, lastIdx.coerceIn(0, items.lastIndex), lastPos)
+            player.setMediaItems(items, remappedIdx.coerceIn(0, items.lastIndex), lastPos)
         }
     }
 
@@ -815,8 +979,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        isDestroyed = true
         cancelNetworkRecovery()
         cancelBufferingWatchdog()
+        mainHandler.removeCallbacksAndMessages(null)
         TrackPrefetchManager.cancelAll()
         AudioMeterBus.resetLevels()
         try {
@@ -826,7 +992,7 @@ class PlaybackService : MediaSessionService() {
         SleepTimerCoordinator.clearCallbacksOnDestroy()
         AudioEffectsManager.setPlayerVolumeListener(null)
         abandonSmartAudioFocus()
-        AudioEffectsManager.releaseEffects()
+        AudioEffectsManager.detachAudioSession()
         mediaSession?.run {
             player.release()
             release()
@@ -840,5 +1006,7 @@ class PlaybackService : MediaSessionService() {
         private const val OFFLINE_RECHECK_MS = 15_000L
         private const val BUFFER_STALL_TIMEOUT_MS = 18_000L
         private const val MAX_STALL_RECONNECTS = 4
+        private const val WIDGET_CHANNEL_ID = "soundwave_widget_wake"
+        private const val WIDGET_WAKE_NOTIFICATION_ID = 4201
     }
 }

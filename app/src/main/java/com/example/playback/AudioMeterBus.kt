@@ -49,6 +49,9 @@ object AudioMeterBus {
     @Volatile
     private var lastUpdateElapsedMs: Long = 0L
 
+    @Volatile
+    var meteringEnabled: Boolean = true
+
     /** Converts linear RMS [0..1+] to VU dB where -8.5 dBFS (~0.3758) maps to 0 VU. */
     fun rmsToVuDb(rms: Float): Float {
         if (rms.isNaN() || rms < 0.0008f) return VU_MIN_DB

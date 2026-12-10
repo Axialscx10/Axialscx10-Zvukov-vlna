@@ -6,6 +6,9 @@ import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.media3.common.C
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
@@ -52,6 +55,12 @@ object AudioEffectsManager {
     private var activeAlbumRgDb: Float? = null
 
     private var playerVolumeListener: ((Float) -> Unit)? = null
+    private val _engineLabelFlow = MutableStateFlow("Priamy čistý výstup (Bypass)")
+    val engineLabelFlow: StateFlow<String> = _engineLabelFlow.asStateFlow()
+
+    private fun refreshEngineLabelFlow() {
+        _engineLabelFlow.value = activeEngineLabel()
+    }
 
     @Synchronized
     fun setTvOutput(isTv: Boolean) {
@@ -139,13 +148,17 @@ object AudioEffectsManager {
 
     @Synchronized
     private fun syncDspAttachment() {
-        if (currentAudioSessionId == C.AUDIO_SESSION_ID_UNSET || currentAudioSessionId == 0) return
+        if (currentAudioSessionId == C.AUDIO_SESSION_ID_UNSET || currentAudioSessionId == 0) {
+            refreshEngineLabelFlow()
+            return
+        }
         if (!needsDspAttachment()) {
             releaseEffects()
             return
         }
         ensureEngineAttached(currentAudioSessionId)
         applyActiveSettings()
+        refreshEngineLabelFlow()
     }
 
     private fun ensureEngineAttached(audioSessionId: Int) {
@@ -232,8 +245,12 @@ object AudioEffectsManager {
 
         if (dynamicsProcessingHandle == null) {
             applyFallbackEqualizerSettings(effBands)
-            ensureFallbackLoudnessIfNeeded(currentAudioSessionId)
-            applyFallbackLoudnessSettings(positivePreampDb)
+            if (!isTvOutput) {
+                ensureFallbackLoudnessIfNeeded(currentAudioSessionId)
+                applyFallbackLoudnessSettings(positivePreampDb)
+            } else {
+                releaseLoudnessOnly()
+            }
         }
     }
 
@@ -457,6 +474,15 @@ object AudioEffectsManager {
         }
         dynamicsProcessingHandle = null
         releaseFallbackEqAndLoudness()
+        refreshEngineLabelFlow()
+    }
+
+    @Synchronized
+    fun detachAudioSession() {
+        releaseEffects()
+        currentAudioSessionId = C.AUDIO_SESSION_ID_UNSET
+        dynamicsUnsupportedForSession = false
+        refreshEngineLabelFlow()
     }
 
     /** Test helper to reset mutable state between unit tests. */

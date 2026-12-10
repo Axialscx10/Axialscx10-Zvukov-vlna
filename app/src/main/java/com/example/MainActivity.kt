@@ -6,13 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,6 +78,16 @@ fun isTelevision(context: Context): Boolean {
 }
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        com.example.playback.AudioMeterBus.meteringEnabled = true
+    }
+
+    override fun onStop() {
+        com.example.playback.AudioMeterBus.meteringEnabled = false
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -122,7 +130,11 @@ fun SoundWaveApp(
         uiState.currentScreen,
         uiState.detail?.id
     ) {
-        if (isTv) {
+        val anyModalOpen = uiState.showOnboarding ||
+            uiState.showScreenSwitcherSheet ||
+            uiState.showSleepTimerModal ||
+            uiState.trackMenuTarget != null
+        if (isTv && !anyModalOpen) {
             delay(100)
             try {
                 contentFocusRequester.requestFocus()
@@ -193,10 +205,16 @@ fun SoundWaveApp(
             .onPreviewKeyEvent { event ->
                 if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
                     when (event.nativeKeyEvent.keyCode) {
-                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                        KeyEvent.KEYCODE_MEDIA_PLAY,
-                        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                             viewModel.togglePlayPause()
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                            viewModel.play()
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                            viewModel.pause()
                             true
                         }
                         KeyEvent.KEYCODE_MEDIA_NEXT -> {

@@ -101,7 +101,13 @@ object TrackPrefetchManager {
                     .setKey(target.cacheKey)
                     .build()
                 val writer = CacheWriter(dataSource, dataSpec, scratchBuffer, null)
-                activeWriter = writer
+                synchronized(this@TrackPrefetchManager) {
+                    if (!isActive || !enabled || lastSignature != signature) {
+                        writer.cancel()
+                        return@launch
+                    }
+                    activeWriter = writer
+                }
                 try {
                     writer.cache()
                     completed = true
@@ -109,11 +115,13 @@ object TrackPrefetchManager {
                     writer.cancel()
                     throw ce
                 } catch (_: Throwable) {
-                    // Transient tunnel / dead-zone error: stop gracefully until network recovers
-                    if (!isActive) break
-                    break
+                    // Transient error on one track: continue trying next target unless cancelled
+                    if (!isActive || !enabled) break
+                    continue
                 } finally {
-                    if (activeWriter === writer) activeWriter = null
+                    synchronized(this@TrackPrefetchManager) {
+                        if (activeWriter === writer) activeWriter = null
+                    }
                 }
 
                 if (completed) {
@@ -129,13 +137,15 @@ object TrackPrefetchManager {
     }
 
     fun cancelAll() {
-        lastSignature = ""
-        try {
-            activeWriter?.cancel()
-        } catch (_: Throwable) {}
-        activeWriter = null
-        prefetchJob?.cancel()
-        prefetchJob = null
+        synchronized(this) {
+            lastSignature = ""
+            try {
+                activeWriter?.cancel()
+            } catch (_: Throwable) {}
+            activeWriter = null
+            prefetchJob?.cancel()
+            prefetchJob = null
+        }
         _status.value = PrefetchStatus(cachedAheadCount = 0, isPrefetching = false)
     }
 }

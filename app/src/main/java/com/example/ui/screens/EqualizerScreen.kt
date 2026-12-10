@@ -57,6 +57,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -140,15 +141,7 @@ fun EqualizerScreen(
             List(10) { 0f }
         }
     }
-    val dspEngineLabel = remember(
-        uiState.eqMasterEnabled,
-        uiState.eqBands,
-        uiState.preampDb,
-        uiState.autoGainEnabled,
-        uiState.replayGainEnabled
-    ) {
-        AudioEffectsManager.activeEngineLabel()
-    }
+    val dspEngineLabel by AudioEffectsManager.engineLabelFlow.collectAsState()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -623,7 +616,7 @@ fun EqualizerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.SpatialAudio,
+                            imageVector = Icons.Default.Tune,
                             contentDescription = null,
                             tint = Primary,
                             modifier = Modifier.size(18.dp)
@@ -793,8 +786,9 @@ private fun VerticalEqBandFader(
             fontWeight = FontWeight.Bold
         )
 
-        // Vertical Track Container (Touch drag/tap + Android TV D-pad Up/Down support)
+        // Vertical Track Container (Touch drag/tap + Android TV D-pad: OK toggles adjust mode so Up/Down never traps focus)
         var isFocused by remember { mutableStateOf(false) }
+        var isAdjusting by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .width(34.dp)
@@ -802,25 +796,41 @@ private fun VerticalEqBandFader(
                 .clip(RoundedCornerShape(50))
                 .background(SurfaceContainer)
                 .then(
-                    if (isFocused) Modifier.border(2.dp, Color(0xFFFFEA00), RoundedCornerShape(50))
-                    else Modifier
+                    when {
+                        isAdjusting && isFocused -> Modifier.border(2.5.dp, Secondary, RoundedCornerShape(50))
+                        isFocused -> Modifier.border(2.dp, Color(0xFFFFEA00), RoundedCornerShape(50))
+                        else -> Modifier
+                    }
                 )
-                .onFocusChanged { isFocused = it.hasFocus }
+                .onFocusChanged {
+                    isFocused = it.hasFocus
+                    if (!it.hasFocus) isAdjusting = false
+                }
                 .focusable()
                 .onKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {
-                            Key.DirectionUp -> {
-                                onValueChange((valueDb + 1.0f).coerceIn(-12f, 12f))
+                            Key.Enter, Key.DirectionCenter -> {
+                                isAdjusting = !isAdjusting
                                 true
+                            }
+                            Key.Back, Key.Escape -> {
+                                if (isAdjusting) {
+                                    isAdjusting = false
+                                    true
+                                } else false
+                            }
+                            Key.DirectionUp -> {
+                                if (isAdjusting) {
+                                    onValueChange((valueDb + 1.0f).coerceIn(-12f, 12f))
+                                    true
+                                } else false
                             }
                             Key.DirectionDown -> {
-                                onValueChange((valueDb - 1.0f).coerceIn(-12f, 12f))
-                                true
-                            }
-                            Key.Enter, Key.DirectionCenter -> {
-                                onValueChange(0f)
-                                true
+                                if (isAdjusting) {
+                                    onValueChange((valueDb - 1.0f).coerceIn(-12f, 12f))
+                                    true
+                                } else false
                             }
                             else -> false
                         }

@@ -531,7 +531,7 @@ fun StreamingSettingsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = s.t("10 pásiem & AutoEQ", "10 bands & AutoEQ", "10 Bänder & AutoEQ", "10 pásem & AutoEQ"),
+                            text = s.t("10 pásiem & predvoľby", "10 bands & presets", "10 Bänder & Presets", "10 pásem & předvolby"),
                             color = OnSurfaceVariant,
                             fontSize = 10.sp
                         )
@@ -1411,10 +1411,10 @@ fun StreamingSettingsScreen(
                 )
                 Text(
                     text = s.t(
-                        "Navidrome / Subsonic API v1.16.1 • Bezstratové FLAC & živé prepínanie kvality • 10-pásmový DSP ekvalizér & AutoEQ",
-                        "Navidrome / Subsonic API v1.16.1 • Lossless FLAC & live quality switch • 10-band DSP EQ & AutoEQ",
-                        "Navidrome / Subsonic API v1.16.1 • Verlustfreies FLAC & Live-Qualitätswechsel • 10-Band DSP-EQ & AutoEQ",
-                        "Navidrome / Subsonic API v1.16.1 • Bezztrátové FLAC & živé přepínání kvality • 10pásmový DSP EQ & AutoEQ"
+                        "Navidrome / Subsonic API v1.16.1 • Bezstratové FLAC & živé prepínanie kvality • 10-pásmový ekvalizér & čistý bypass",
+                        "Navidrome / Subsonic API v1.16.1 • Lossless FLAC & live quality switch • 10-band EQ & clean bypass",
+                        "Navidrome / Subsonic API v1.16.1 • Verlustfreies FLAC & Live-Qualitätswechsel • 10-Band-EQ & Bypass",
+                        "Navidrome / Subsonic API v1.16.1 • Bezztrátové FLAC & živé přepínání kvality • 10pásmový EQ & čistý bypass"
                     ),
                     color = Outline,
                     fontSize = 11.sp,

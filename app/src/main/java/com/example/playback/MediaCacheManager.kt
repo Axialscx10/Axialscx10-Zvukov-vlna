@@ -115,8 +115,35 @@ object MediaCacheManager {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
-    fun buildDataSourceFactory(context: Context): DataSource.Factory =
-        buildCacheDataSourceFactory(context)
+    fun buildDataSourceFactory(context: Context): DataSource.Factory {
+        val appCtx = context.applicationContext
+        val cacheFactory = buildCacheDataSourceFactory(appCtx)
+        val directFileFactory = DefaultDataSource.Factory(appCtx)
+        return DataSource.Factory {
+            val cacheDs = cacheFactory.createDataSource()
+            val localDs = directFileFactory.createDataSource()
+            object : DataSource {
+                private var active: DataSource = cacheDs
+                override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+                    cacheDs.addTransferListener(transferListener)
+                    localDs.addTransferListener(transferListener)
+                }
+                override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+                    val scheme = dataSpec.uri.scheme?.lowercase()
+                    // Never duplicate already-downloaded local files into SimpleCache
+                    active = if (scheme == "http" || scheme == "https") cacheDs else localDs
+                    return active.open(dataSpec)
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    active.read(buffer, offset, length)
+                override fun getUri(): android.net.Uri? = active.uri
+                override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
+                override fun close() {
+                    active.close()
+                }
+            }
+        }
+    }
 
     fun buildPrefetchCacheDataSource(context: Context): CacheDataSource =
         buildCacheDataSourceFactory(context).createDataSource()

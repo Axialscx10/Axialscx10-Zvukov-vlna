@@ -140,11 +140,20 @@ class CatalogCacheStore(context: Context) {
         } catch (_: Exception) {}
     }
 
+    private val writeLock = Any()
+
     private fun writeAtomic(target: File, content: String) {
-        val tmp = File(cacheDir, "${target.name}.tmp")
-        tmp.writeText(content, Charsets.UTF_8)
-        if (target.exists()) target.delete()
-        tmp.renameTo(target)
+        synchronized(writeLock) {
+            val tmp = File(cacheDir, "${target.name}.${System.nanoTime()}.tmp")
+            tmp.writeText(content, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                try {
+                    tmp.copyTo(target, overwrite = true)
+                } finally {
+                    tmp.delete()
+                }
+            }
+        }
     }
 
     private inline fun <T> parseArray(arr: JSONArray?, mapper: (JSONObject) -> T): List<T> {

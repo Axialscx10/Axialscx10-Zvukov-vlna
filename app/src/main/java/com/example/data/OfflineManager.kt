@@ -37,8 +37,11 @@ class OfflineManager(private val context: Context) {
         return file.exists() && file.length() > 1024
     }
 
+    private fun safeFileId(trackId: String): String =
+        trackId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
     fun getAudioFile(trackId: String): File {
-        return File(tracksDir, "track_${trackId}.bin")
+        return File(tracksDir, "track_${safeFileId(trackId)}.bin")
     }
 
     fun getLocalFileUri(trackId: String): String? {
@@ -55,7 +58,7 @@ class OfflineManager(private val context: Context) {
         onProgress: (Float) -> Unit = {}
     ): Boolean = withContext(Dispatchers.IO) {
         val targetFile = getAudioFile(track.id)
-        val tempFile = File(tracksDir, "track_${track.id}.tmp")
+        val tempFile = File(tracksDir, "track_${safeFileId(track.id)}_${System.nanoTime()}.tmp")
 
         try {
             val client = MediaCacheManager.getOkHttpClient().newBuilder()
@@ -63,6 +66,8 @@ class OfflineManager(private val context: Context) {
                 .readTimeout(45, TimeUnit.SECONDS)
                 .build()
             val req = Request.Builder().url(downloadUrl).build()
+            var expectedTotalBytes = -1L
+            var bytesReadTotal = 0L
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return@withContext false
@@ -77,8 +82,7 @@ class OfflineManager(private val context: Context) {
                     return@withContext false
                 }
 
-                val totalBytes = body.contentLength()
-                var bytesReadTotal = 0L
+                expectedTotalBytes = body.contentLength()
 
                 body.byteStream().use { input ->
                     FileOutputStream(tempFile).use { output ->
@@ -88,19 +92,32 @@ class OfflineManager(private val context: Context) {
                             coroutineContext.ensureActive()
                             output.write(buffer, 0, read)
                             bytesReadTotal += read
-                            if (totalBytes > 0L) {
-                                onProgress((bytesReadTotal.toFloat() / totalBytes).coerceIn(0f, 1f))
+                            if (expectedTotalBytes > 0L) {
+                                onProgress((bytesReadTotal.toFloat() / expectedTotalBytes).coerceIn(0f, 1f))
                             }
                         }
                     }
                 }
             }
 
-            if (tempFile.length() > 1024) {
-                if (targetFile.exists()) targetFile.delete()
-                tempFile.renameTo(targetFile)
-                saveMetadata(track)
-                true
+            val complete = expectedTotalBytes <= 0L || bytesReadTotal >= expectedTotalBytes
+            if (complete && tempFile.length() > 1024) {
+                val moved = tempFile.renameTo(targetFile) || run {
+                    try {
+                        tempFile.copyTo(targetFile, overwrite = true)
+                        tempFile.delete()
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                if (moved) {
+                    saveMetadata(track)
+                    true
+                } else {
+                    tempFile.delete()
+                    false
+                }
             } else {
                 tempFile.delete()
                 false
@@ -116,7 +133,7 @@ class OfflineManager(private val context: Context) {
 
     private fun saveMetadata(track: TrackItem) {
         try {
-            val metaFile = File(metaDir, "meta_${track.id}.json")
+            val metaFile = File(metaDir, "meta_${safeFileId(track.id)}.json")
             val json = JSONObject().apply {
                 put("id", track.id)
                 put("title", track.title)
@@ -136,6 +153,8 @@ class OfflineManager(private val context: Context) {
                 put("coverArtId", track.coverArtId)
                 put("techLine", track.techLine)
                 put("isHiResBadgeCyan", track.isHiResBadgeCyan)
+                if (track.replayGainTrackDb != null) put("replayGainTrackDb", track.replayGainTrackDb.toDouble())
+                if (track.replayGainAlbumDb != null) put("replayGainAlbumDb", track.replayGainAlbumDb.toDouble())
             }
             metaFile.writeText(json.toString(), Charsets.UTF_8)
         } catch (_: Exception) {}
@@ -143,7 +162,7 @@ class OfflineManager(private val context: Context) {
 
     fun deleteDownloadedTrack(trackId: String): Boolean {
         val audio = getAudioFile(trackId)
-        val meta = File(metaDir, "meta_${trackId}.json")
+        val meta = File(metaDir, "meta_${safeFileId(trackId)}.json")
         val deletedAudio = if (audio.exists()) audio.delete() else false
         if (meta.exists()) meta.delete()
         return deletedAudio
@@ -178,7 +197,9 @@ class OfflineManager(private val context: Context) {
                                 samplingRate = json.optInt("samplingRate", 0),
                                 year = json.optInt("year", 0),
                                 coverArtId = json.optString("coverArtId", ""),
-                                techLine = json.optString("techLine", "OFFLINE SÚBOR")
+                                techLine = json.optString("techLine", "OFFLINE SÚBOR"),
+                                replayGainTrackDb = if (json.has("replayGainTrackDb")) json.optDouble("replayGainTrackDb").toFloat() else null,
+                                replayGainAlbumDb = if (json.has("replayGainAlbumDb")) json.optDouble("replayGainAlbumDb").toFloat() else null
                             )
                         )
                     }

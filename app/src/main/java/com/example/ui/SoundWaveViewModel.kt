@@ -226,6 +226,7 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
     val uiState: StateFlow<SoundWaveUiState> = _uiState.asStateFlow()
 
     private var controller: MediaController? = null
+    private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private val pendingForController = mutableListOf<(MediaController) -> Unit>()
 
     private var homeJob: Job? = null
@@ -983,7 +984,12 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>()
         val token = SessionToken(ctx, ComponentName(ctx, com.example.playback.PlaybackService::class.java))
         val future = MediaController.Builder(ctx, token).buildAsync()
+        controllerFuture = future
         future.addListener({
+            if (controllerFuture !== future) {
+                MediaController.releaseFuture(future)
+                return@addListener
+            }
             try {
                 val c = future.get()
                 controller = c
@@ -1026,12 +1032,17 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         if (c != null) action(c) else pendingForController += action
     }
 
-    /** The service can outlive the Activity; pick up whatever it is playing. */
+    /** The service can outlive the Activity; pick up whatever it is playing or paused on. */
     private fun syncFromController(c: MediaController) {
         if (c.mediaItemCount == 0) return
         val items = (0 until c.mediaItemCount).map { c.getMediaItemAt(it) }
         val queue = items.map { trackFromMediaItem(it) }
         val idx = c.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
+        val durMs = (if (c.duration > 0L) c.duration else queue[idx].durationSec * 1000L).coerceAtLeast(0L)
+        val posMs = c.currentPosition.coerceAtLeast(0L)
+        val bufMs = c.bufferedPosition.coerceAtLeast(0L)
+        val progress = if (durMs > 0L) (posMs.toFloat() / durMs).coerceIn(0f, 1f) else 0f
+        val bufProgress = if (durMs > 0L) (bufMs.toFloat() / durMs).coerceIn(0f, 1f) else 0f
         _uiState.update {
             it.copy(
                 queue = queue,
@@ -1040,7 +1051,10 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                 isPlaying = c.isPlaying,
                 isShuffleEnabled = c.shuffleModeEnabled,
                 isRepeatOne = c.repeatMode == Player.REPEAT_MODE_ONE,
-                durationMs = queue[idx].durationSec * 1000L
+                durationMs = durMs,
+                positionMs = posMs,
+                playbackProgress = progress,
+                bufferedProgress = bufProgress
             )
         }
         loadLyrics(queue[idx])
@@ -1313,6 +1327,16 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             val pos = c.currentPosition.coerceAtLeast(0L)
             val wasPlaying = c.isPlaying
             val items = safeQueue.map { mediaItemFor(a, it, profile) }
+            val updatedQueue = items.map { trackFromMediaItem(it) }
+            val updatedCurrent = updatedQueue.getOrNull(idx) ?: s.currentTrack
+            suppressInitialRestoreTransition = true
+            _uiState.update {
+                it.copy(
+                    queue = updatedQueue,
+                    queueIndex = idx,
+                    currentTrack = updatedCurrent
+                )
+            }
             c.setMediaItems(items, idx, pos)
             c.prepare()
             if (wasPlaying) {
@@ -1345,11 +1369,17 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             if (t.replayGainTrackDb != null) putFloat("rgTrack", t.replayGainTrackDb)
             if (t.replayGainAlbumDb != null) putFloat("rgAlbum", t.replayGainAlbumDb)
         }
+        // Avoid leaking Subsonic auth query tokens (u/t/s) via public MediaSession artworkUri IPC
+        val publicArtworkUri = if (t.imageUrl.isNotBlank() && !t.imageUrl.contains("/rest/")) {
+            Uri.parse(t.imageUrl)
+        } else {
+            null
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(t.title)
             .setArtist(t.artist)
             .setAlbumTitle(t.album)
-            .setArtworkUri(if (t.imageUrl.isBlank()) null else Uri.parse(t.imageUrl))
+            .setArtworkUri(publicArtworkUri)
             .setExtras(extras)
             .build()
 
@@ -1377,6 +1407,9 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         val md = item.mediaMetadata
         val ex = md.extras
         val durationSec = ex?.getInt("durationSec") ?: 0
+        val coverArtId = ex?.getString("coverArtId").orEmpty()
+        val resolvedImage = api?.resolveCoverUrl(coverArtId, md.artworkUri?.toString().orEmpty(), 800)
+            ?: md.artworkUri?.toString().orEmpty()
         return TrackItem(
             id = item.mediaId,
             title = md.title?.toString().orEmpty(),
@@ -1384,13 +1417,13 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             album = md.albumTitle?.toString().orEmpty(),
             duration = com.example.data.formatDuration(durationSec),
             badge = ex?.getString("badge").orEmpty(),
-            imageUrl = md.artworkUri?.toString().orEmpty(),
+            imageUrl = resolvedImage,
             isHiResBadgeCyan = ex?.getBoolean("hiRes") ?: true,
             albumId = ex?.getString("albumId").orEmpty(),
             artistId = ex?.getString("artistId").orEmpty(),
             durationSec = durationSec,
             suffix = ex?.getString("suffix").orEmpty(),
-            coverArtId = ex?.getString("coverArtId").orEmpty(),
+            coverArtId = coverArtId,
             techLine = ex?.getString("techLine").orEmpty(),
             replayGainTrackDb = if (ex != null && ex.containsKey("rgTrack")) ex.getFloat("rgTrack") else null,
             replayGainAlbumDb = if (ex != null && ex.containsKey("rgAlbum")) ex.getFloat("rgAlbum") else null
@@ -1490,6 +1523,24 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                 if (c.playbackState == Player.STATE_IDLE) c.prepare()
                 c.play()
                 _uiState.update { it.copy(isMiniPlayerDismissed = false) }
+            }
+        }
+    }
+
+    fun play() {
+        withController { c ->
+            if (c.mediaItemCount == 0) return@withController
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            if (!c.isPlaying) c.play()
+            _uiState.update { it.copy(isMiniPlayerDismissed = false) }
+        }
+    }
+
+    fun pause() {
+        withController { c ->
+            if (c.isPlaying || c.playWhenReady) {
+                c.pause()
+                settings.savePositionOnly(c.currentPosition)
             }
         }
     }
@@ -1615,9 +1666,12 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setExploreCategory(category: String) {
+        val prev = _uiState.value.exploreCategory
         _uiState.update { it.copy(exploreCategory = category) }
         if (category == "Power Metal") {
             setSearchQuery("Power Metal")
+        } else if (prev == "Power Metal" && _uiState.value.searchQuery.equals("Power Metal", ignoreCase = true)) {
+            setSearchQuery("")
         }
     }
 
@@ -1792,12 +1846,24 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
     // Queue Management
     // ---------------------------------------------------------------------------------------------
 
+    private fun persistCurrentQueueAsync(posMs: Long) {
+        val s = _uiState.value
+        val curr = s.currentTrack
+        if (curr.id.isBlank() || s.queue.isEmpty()) return
+        val qSnapshot = s.queue.toList()
+        val idxSnapshot = s.queueIndex
+        viewModelScope.launch(Dispatchers.IO) {
+            settings.savePlaybackState(curr, posMs, qSnapshot, idxSnapshot)
+        }
+    }
+
     fun playNext(track: TrackItem) {
         val a = api
         val profile = currentStreamProfile()
         val mediaItem = mediaItemFor(a, track, profile)
         withController { c ->
-            val insertIdx = if (c.mediaItemCount == 0) 0 else (c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount)
+            val wasEmpty = c.mediaItemCount == 0
+            val insertIdx = if (wasEmpty) 0 else (c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount)
             c.addMediaItem(insertIdx, mediaItem)
             _uiState.update { state ->
                 val q = state.queue.toMutableList()
@@ -1806,8 +1872,13 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     q.add(track)
                 }
-                state.copy(queue = q)
+                if (wasEmpty) {
+                    state.copy(queue = q, queueIndex = 0, currentTrack = track, durationMs = track.durationSec * 1000L)
+                } else {
+                    state.copy(queue = q)
+                }
             }
+            persistCurrentQueueAsync(c.currentPosition)
             showMessage("Skladba „${track.title}“ bude prehraná ako nasledujúca.")
         }
     }
@@ -1817,10 +1888,17 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         val profile = currentStreamProfile()
         val mediaItem = mediaItemFor(a, track, profile)
         withController { c ->
+            val wasEmpty = c.mediaItemCount == 0
             c.addMediaItem(mediaItem)
             _uiState.update { state ->
-                state.copy(queue = state.queue + track)
+                val q = state.queue + track
+                if (wasEmpty) {
+                    state.copy(queue = q, queueIndex = 0, currentTrack = track, durationMs = track.durationSec * 1000L)
+                } else {
+                    state.copy(queue = q)
+                }
             }
+            persistCurrentQueueAsync(c.currentPosition)
             showMessage("Skladba „${track.title}“ bola pridaná do poradia.")
         }
     }
@@ -1834,9 +1912,14 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                     if (index in q.indices) {
                         q.removeAt(index)
                     }
-                    val newIdx = c.currentMediaItemIndex
-                    state.copy(queue = q, queueIndex = newIdx)
+                    val newIdx = if (q.isEmpty()) -1 else c.currentMediaItemIndex.coerceIn(0, q.lastIndex)
+                    state.copy(
+                        queue = q,
+                        queueIndex = newIdx,
+                        currentTrack = if (newIdx in q.indices) q[newIdx] else NoTrack
+                    )
                 }
+                persistCurrentQueueAsync(c.currentPosition)
             }
         }
     }
@@ -1852,6 +1935,7 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.update { state ->
                     state.copy(queue = state.queue.take(curr + 1))
                 }
+                persistCurrentQueueAsync(c.currentPosition)
                 showMessage("Nasledujúce skladby v poradí boli vymazané.")
             }
         }
@@ -2171,12 +2255,14 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleLoginPreferFlac() {
         val next = !_uiState.value.loginPreferFlacEnabled
         val nextCodec = if (next) "FLAC Stream" else "MP3 (LAME)"
+        val nextLoginOpt = if (next) "Pôvodná kvalita (Direct Stream)" else "Vysoká (MP3 320 kbps)"
         settings.putString(SettingsStore.KEY_BACKEND_CODEC, nextCodec)
+        settings.putString(SettingsStore.KEY_LOGIN_TRANSCODE, nextLoginOpt)
         _uiState.update {
             it.copy(
                 loginPreferFlacEnabled = next,
                 backendCodec = nextCodec,
-                loginTranscodeOption = if (next) "Pôvodná kvalita (Direct Stream)" else it.loginTranscodeOption
+                loginTranscodeOption = nextLoginOpt
             )
         }
         if (api != null && _uiState.value.queue.isNotEmpty()) {
@@ -2192,8 +2278,26 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             "Úspora dát (Opus 128 kbps)"
         )
         val next = options[(options.indexOf(_uiState.value.loginTranscodeOption) + 1) % options.size]
+        val (nextCodec, nextBitrate, preferFlac) = when {
+            next.contains("128") -> Triple("Opus (libopus)", "128k", false)
+            next.contains("192") -> Triple("Opus (libopus)", "192k", false)
+            next.contains("320") -> Triple("MP3 (LAME)", "320k", false)
+            else -> Triple("FLAC Stream", _uiState.value.opusBitrateTarget, true)
+        }
         settings.putString(SettingsStore.KEY_LOGIN_TRANSCODE, next)
-        _uiState.update { it.copy(loginTranscodeOption = next) }
+        settings.putString(SettingsStore.KEY_BACKEND_CODEC, nextCodec)
+        settings.putString(SettingsStore.KEY_OPUS_BITRATE, nextBitrate)
+        _uiState.update {
+            it.copy(
+                loginTranscodeOption = next,
+                backendCodec = nextCodec,
+                opusBitrateTarget = nextBitrate,
+                loginPreferFlacEnabled = preferFlac
+            )
+        }
+        if (api != null && _uiState.value.queue.isNotEmpty()) {
+            reloadActiveStreamForQualityChange()
+        }
     }
 
     /** Public Navidrome demo server – handy for trying the app without your own server. */
@@ -2259,8 +2363,10 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         controller?.removeListener(playerListener)
-        controller?.release()
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         controller = null
+        pendingForController.clear()
         super.onCleared()
     }
 }

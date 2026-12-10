@@ -86,10 +86,10 @@ class SubsonicApi(
         return sb.toString()
     }
 
-    /** Cover art URL. Capped at 360px so Smart TVs stay light without OOM while phone covers remain sharp. */
+    /** Cover art URL. Allows up to 800px so detail headers and 4K Android TV artwork stay crisp. */
     fun coverUrl(coverArtId: String, size: Int = 180): String {
         if (coverArtId.isBlank()) return ""
-        val safeSize = size.coerceIn(100, 360)
+        val safeSize = size.coerceIn(100, 800)
         return buildUrl("getCoverArt", listOf("id" to coverArtId, "size" to safeSize.toString()), json = false)
     }
 
@@ -107,7 +107,10 @@ class SubsonicApi(
         val params = mutableListOf("id" to trackId)
         if (!format.isNullOrBlank()) params += "format" to format
         if (maxBitRate != null && maxBitRate > 0) params += "maxBitRate" to maxBitRate.toString()
-        params += "estimateContentLength" to "true"
+        // Only send estimateContentLength for raw/untranscoded streams; VBR transcodes can mismatch estimated lengths
+        if (format.isNullOrBlank() || format == "raw") {
+            params += "estimateContentLength" to "true"
+        }
         return buildUrl("stream", params, json = false)
     }
 

@@ -45,19 +45,6 @@ class SoundWaveWidgetProvider : AppWidgetProvider() {
                     } catch (_: Throwable) {}
                 }
             }
-            ACTION_UPDATE_STATE -> {
-                val title = intent.getStringExtra(EXTRA_TITLE) ?: "SoundWave"
-                val artist = intent.getStringExtra(EXTRA_ARTIST) ?: "Pripravené na prehrávanie"
-                val isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
-                savePersistedState(context, title, artist, isPlaying)
-
-                val appWidgetManager = AppWidgetManager.getInstance(context)
-                val thisWidget = ComponentName(context, SoundWaveWidgetProvider::class.java)
-                val allWidgetIds = appWidgetManager.getAppWidgetIds(thisWidget)
-                for (widgetId in allWidgetIds) {
-                    updateAppWidget(context, appWidgetManager, widgetId)
-                }
-            }
         }
     }
 
@@ -98,13 +85,14 @@ class SoundWaveWidgetProvider : AppWidgetProvider() {
             val safeArtist = artist.ifBlank { "Navidrome Hi-Fi" }
             savePersistedState(context, safeTitle, safeArtist, playing)
 
-            val intent = Intent(context, SoundWaveWidgetProvider::class.java).apply {
-                action = ACTION_UPDATE_STATE
-                putExtra(EXTRA_TITLE, safeTitle)
-                putExtra(EXTRA_ARTIST, safeArtist)
-                putExtra(EXTRA_IS_PLAYING, playing)
-            }
-            context.sendBroadcast(intent)
+            try {
+                val appWidgetManager = AppWidgetManager.getInstance(context)
+                val thisWidget = ComponentName(context, SoundWaveWidgetProvider::class.java)
+                val allWidgetIds = appWidgetManager.getAppWidgetIds(thisWidget)
+                for (widgetId in allWidgetIds) {
+                    updateAppWidget(context, appWidgetManager, widgetId)
+                }
+            } catch (_: Throwable) {}
         }
 
         private fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {

@@ -459,4 +459,13 @@ class ExampleRobolectricTest {
     assertTrue(com.example.ui.components.TvVisualizerMode.MCINTOSH_BLUE.isAnalogDeck)
     assertTrue(com.example.ui.components.TvVisualizerMode.REEL_TO_REEL.isAnalogDeck)
   }
+
+  @Test
+  fun `subsonic cover allows 800px and stream avoids estimateContentLength for transcodes`() {
+    val api = com.example.data.SubsonicApi("https://hudba.beamvid.com", "vlado", "tok", "salt")
+    assertTrue(api.coverUrl("al-99", 800).contains("size=800"))
+    assertTrue(api.streamUrl("tr-1", "raw", null).contains("estimateContentLength=true"))
+    assertFalse(api.streamUrl("tr-1", "opus", 192).contains("estimateContentLength=true"))
+    assertFalse(api.streamUrl("tr-1", "mp3", 320).contains("estimateContentLength=true"))
+  }
 }

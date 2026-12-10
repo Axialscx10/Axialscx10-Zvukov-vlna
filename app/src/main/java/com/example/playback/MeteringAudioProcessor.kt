@@ -42,6 +42,7 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
     private var peakL = 0f
     private var peakR = 0f
     private var frameCount = 0
+    private var publishIntervalFrames = PUBLISH_INTERVAL_FRAMES
 
     init {
         val denom = (MONO_WINDOW_SIZE - 1).toDouble()
@@ -63,6 +64,8 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
         }
 
         val sr = inputAudioFormat.sampleRate.toDouble()
+        // Keep ~45 Hz publish cadence regardless of 44.1 kHz vs 192 kHz Hi-Res FLAC
+        publishIntervalFrames = (inputAudioFormat.sampleRate / 45).coerceIn(PUBLISH_INTERVAL_FRAMES, 4096)
         for (b in 0 until BAND_COUNT) {
             val f = targetFreqsHz[b].toDouble()
             if (f < sr * 0.45) {
@@ -85,7 +88,7 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
         val endLimit = inputBuffer.limit()
         val channels = inputAudioFormat.channelCount
         val bytesPerFrame = inputAudioFormat.bytesPerFrame
-        if (channels > 0 && bytesPerFrame > 0) {
+        if (AudioMeterBus.meteringEnabled && channels > 0 && bytesPerFrame > 0) {
             try {
                 analyzePcm(inputBuffer, channels, bytesPerFrame, inputAudioFormat.encoding)
             } catch (_: Throwable) {
@@ -138,7 +141,7 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
             if (monoFilled < MONO_WINDOW_SIZE) monoFilled++
 
             frameCount++
-            if (frameCount >= PUBLISH_INTERVAL_FRAMES) {
+            if (frameCount >= publishIntervalFrames) {
                 publishBatch()
             }
             pos += bytesPerFrame
@@ -161,7 +164,8 @@ class MeteringAudioProcessor : BaseAudioProcessor() {
             C.ENCODING_PCM_FLOAT -> buf.getFloat(offset).coerceIn(-2f, 2f)
             C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> {
                 val i = buf.getInt(offset)
-                val v = if (isLittleEndian) i else Integer.reverseBytes(i)
+                val bufIsLittle = buf.order() == ByteOrder.LITTLE_ENDIAN
+                val v = if (isLittleEndian == bufIsLittle) i else Integer.reverseBytes(i)
                 (v.toDouble() / 2147483648.0).toFloat()
             }
             C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {

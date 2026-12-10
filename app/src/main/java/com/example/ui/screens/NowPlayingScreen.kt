@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -68,8 +69,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -268,17 +275,21 @@ fun NowPlayingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (isTv) {
-                        // Dedicated Widescreen TV Audio Visualizer Stage + 4 Style Switchers + Fullscreen Button
-                        TvNowPlayingVisualizerStage(
-                            uiState = uiState,
-                            visualizerMode = visualizerMode,
-                            accentColor = dynamicTopColor,
-                            onCycleMode = { onSelectTvVisualizerMode(visualizerMode.next().id) },
-                            onSelectMode = { onSelectTvVisualizerMode(it.id) },
-                            onOpenFullscreen = { showFullscreenVisualizer = true },
-                            onOpenArtistDetail = onOpenArtistDetail,
-                            onOpenAlbumDetail = onOpenAlbumDetail
-                        )
+                        if (!showFullscreenVisualizer) {
+                            // Dedicated Widescreen TV Audio Visualizer Stage (unmounted during fullscreen so only 1 GPU loop runs!)
+                            TvNowPlayingVisualizerStage(
+                                uiState = uiState,
+                                visualizerMode = visualizerMode,
+                                accentColor = dynamicTopColor,
+                                onCycleMode = { onSelectTvVisualizerMode(visualizerMode.next().id) },
+                                onSelectMode = { onSelectTvVisualizerMode(it.id) },
+                                onOpenFullscreen = { showFullscreenVisualizer = true },
+                                onOpenArtistDetail = onOpenArtistDetail,
+                                onOpenAlbumDetail = onOpenAlbumDetail
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.fillMaxWidth().height(250.dp))
+                        }
                     } else {
                         // Mobile Portrait Album Artwork Container (clean, no visualizer clutter)
                         Box(
@@ -579,10 +590,33 @@ fun NowPlayingScreen(
                     val bufferedBarCount = (uiState.bufferedProgress * (waveformHeights.size - 1))
                         .roundToInt()
                         .coerceIn(0, waveformHeights.lastIndex)
+                    var scrubberFocused by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (scrubberFocused) Modifier.border(2.dp, Color(0xFFFFEA00), RoundedCornerShape(8.dp))
+                                else Modifier
+                            )
+                            .onFocusChanged { scrubberFocused = it.hasFocus }
+                            .focusable()
+                            .onKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown) {
+                                    when (event.key) {
+                                        Key.DirectionLeft -> {
+                                            onScrubProgress((uiState.playbackProgress - 0.05f).coerceIn(0f, 1f))
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            onScrubProgress((uiState.playbackProgress + 0.05f).coerceIn(0f, 1f))
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                } else false
+                            }
                             .pointerInput(Unit) {
                                 detectTapGestures { offset ->
                                     val pct = (offset.x / size.width).coerceIn(0f, 1f)

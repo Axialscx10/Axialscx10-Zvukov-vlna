@@ -119,13 +119,13 @@ fun OnboardingGuideDialog(
                 badge = s.t("2 / 4 • DÔLEŽITÉ", "2 / 4 • IMPORTANT", "2 / 4 • WICHTIG", "2 / 4 • DŮLEŽITÉ")
             ),
             OnboardingStep(
-                title = s.t("10-Pásmový DSP Ekvalizér & AutoEQ", "10-Band DSP Equalizer & AutoEQ", "10-Band DSP-Equalizer & AutoEQ", "10pásmový DSP Ekvalizér & AutoEQ"),
-                subtitle = s.t("Špičkový zvuk na mieru vašim ušiam", "Studio sound tailored to your ears", "Studio-Klang perfekt abgestimmt", "Špičkový zvuk na míru vašim uším"),
+                title = s.t("10-Pásmový Ekvalizér & Čistý výstup", "10-Band Equalizer & Clean Bypass", "10-Band-Equalizer & Direct Bypass", "10pásmový Ekvalizér & Čistý výstup"),
+                subtitle = s.t("Špičkový zvuk bez skreslenia", "Studio sound without coloration", "Reiner Klang ohne Verfärbung", "Špičkový zvuk bez zkreslení"),
                 description = s.t(
-                    "SoundWave obsahuje štúdiový 10-pásmový ekvalizér, zvýraznenie sub-basov, ReplayGain normalizáciu a predkalibrované AutoEQ profily pre populárne slúchadlá.",
-                    "SoundWave features a studio 10-band equalizer, sub-bass boost, ReplayGain normalization, and pre-calibrated AutoEQ profiles for popular headphones.",
-                    "SoundWave bietet einen 10-Band-Studio-Equalizer, Sub-Bass-Boost, ReplayGain-Normalisierung und vorkalibrierte AutoEQ-Profile für beliebte Kopfhörer.",
-                    "SoundWave obsahuje studiový 10pásmový ekvalizér, zvýraznění sub-basů, ReplayGain normalizaci a předkalibrované AutoEQ profily pro oblíbená sluchátka."
+                    "SoundWave hrá predvolene cez priamy bit-transparentný výstup bez zásahov. Keď chceš zvuk doladiť, máš k dispozícii 10-pásmový ekvalizér (vrátane predvoľby Jemné basy) a ReplayGain normalizáciu.",
+                    "SoundWave plays bit-transparent by default with zero coloration. Whenever you want to shape sound, a clean 10-band equalizer and ReplayGain normalization are one tap away.",
+                    "SoundWave spielt standardmäßig bit-transparent ohne Verfärbung. Bei Bedarf stehen ein 10-Band-Equalizer und ReplayGain-Normalisierung bereit.",
+                    "SoundWave hraje ve výchozím stavu přímo bez zásahů do zvuku. Kdykoliv chceš zvuk doladit, máš k dispozici 10pásmový ekvalizér a ReplayGain normalizaci."
                 ),
                 icon = Icons.Default.Equalizer,
                 badge = s.t("3 / 4 • AUDIOFIL", "3 / 4 • AUDIOPHILE", "3 / 4 • AUDIOPHIL", "3 / 4 • AUDIOFIL")
