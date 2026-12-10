@@ -920,7 +920,6 @@ private fun BottomNavItem(
 fun QuickScreenSwitcherModal(
     currentScreen: AppScreen,
     onSelectScreen: (AppScreen) -> Unit,
-    onOpenAutoEq: () -> Unit,
     onDismiss: () -> Unit,
     onLogout: (() -> Unit)? = null,
     onOpenGuide: (() -> Unit)? = null,
@@ -1146,41 +1145,6 @@ fun QuickScreenSwitcherModal(
                         )
                     }
                 }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SurfaceContainerHigh)
-                    .clickable { onOpenAutoEq() }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Headphones,
-                        contentDescription = null,
-                        tint = Primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "8. ${s.autoEqTitle}",
-                        color = OnSurface,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Text(
-                    text = s.t("OTVORIŤ", "OPEN", "ÖFFNEN", "OTEVŘÍT"),
-                    color = SecondaryFixed,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
 
             if (onOpenGuide != null) {

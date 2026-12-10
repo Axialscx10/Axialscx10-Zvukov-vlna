@@ -258,6 +258,7 @@ class SettingsStore(context: Context) {
         const val KEY_LOGIN_TRANSCODE = "login_transcode_option"
 
         const val KEY_EQ_MASTER = "eq_master_enabled"
+        const val KEY_EQ_RESET_V38 = "eq_reset_v38_done"
         const val KEY_EQ_PRESET = "eq_preset_name"
         const val KEY_EQ_BANDS = "eq_bands_csv"
         const val KEY_EQ_PREAMP = "eq_preamp_db"

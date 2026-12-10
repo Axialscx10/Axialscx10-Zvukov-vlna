@@ -3,7 +3,6 @@ package com.example.playback
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
-import android.media.audiofx.Virtualizer
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.media3.common.C
@@ -38,16 +37,13 @@ object AudioEffectsManager {
     private var dynamicsUnsupportedForSession: Boolean = false
     private var isTvOutput: Boolean = false
     private var equalizer: Equalizer? = null
-    private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
-    private var masterEnabled: Boolean = true
+    private var masterEnabled: Boolean = false
     private var bandLevels: List<Float> = List(10) { 0f }
     private var preampDb: Float = 0f
-    private var subBassBoostDb: Float = 0.0f
-    private var spatialEnabled: Boolean = false
-    private var autoGainEnabled: Boolean = true
+    private var autoGainEnabled: Boolean = false
 
     private var replayGainEnabled: Boolean = false
     private var replayGainMode: String = "Album Gain (Zachová dynamiku)"
@@ -88,10 +84,8 @@ object AudioEffectsManager {
         if (!masterEnabled) {
             return replayGainEnabled && effectiveReplayGainDb() > 0.2f
         }
-        val effBands = computeEffectiveTenBands(bandLevels, subBassBoostDb, spatialEnabled)
+        val effBands = computeEffectiveTenBands(bandLevels)
         if (effBands.any { abs(it) > 0.05f }) return true
-        if (subBassBoostDb > 0.05f) return true
-        if (spatialEnabled) return true
         if (effectivePreampOffsetDb() > 0.2f) return true
         return false
     }
@@ -99,7 +93,7 @@ object AudioEffectsManager {
     @Synchronized
     fun activeEngineLabel(): String = when {
         dynamicsProcessingHandle != null -> "10-pásmový DynamicsProcessing DSP"
-        equalizer != null || loudnessEnhancer != null || virtualizer != null -> "Hardvérový EQ (TV / HDMI kompatibilný)"
+        equalizer != null || loudnessEnhancer != null -> "Hardvérový EQ (TV / HDMI kompatibilný)"
         else -> "Priamy čistý výstup (Bypass)"
     }
 
@@ -189,20 +183,6 @@ object AudioEffectsManager {
                 releaseLoudnessOnly()
             }
         }
-
-        // Lazy Virtualizer only when explicitly turned on (disabled on TV HDMI to avoid mute bugs)
-        if (masterEnabled && spatialEnabled && !isTvOutput) {
-            if (virtualizer == null) {
-                try {
-                    @Suppress("DEPRECATION")
-                    virtualizer = Virtualizer(0, audioSessionId).apply { enabled = true }
-                } catch (_: Throwable) {
-                    virtualizer = null
-                }
-            }
-        } else {
-            releaseVirtualizerOnly()
-        }
     }
 
     private fun ensureFallbackLoudnessIfNeeded(audioSessionId: Int) {
@@ -222,7 +202,7 @@ object AudioEffectsManager {
 
     private fun applyActiveSettings() {
         val effBands = if (masterEnabled) {
-            computeEffectiveTenBands(bandLevels, subBassBoostDb, spatialEnabled)
+            computeEffectiveTenBands(bandLevels)
         } else {
             FloatArray(10) { 0f }
         }
@@ -255,8 +235,6 @@ object AudioEffectsManager {
             ensureFallbackLoudnessIfNeeded(currentAudioSessionId)
             applyFallbackLoudnessSettings(positivePreampDb)
         }
-
-        applyVirtualizerSettings()
     }
 
     @Synchronized
@@ -272,19 +250,6 @@ object AudioEffectsManager {
         preampDb = preamp
         syncDspAttachment()
         notifyPlayerVolume()
-    }
-
-    @Synchronized
-    fun setSubBassBoost(db: Float) {
-        subBassBoostDb = db.coerceIn(0f, 10f)
-        syncDspAttachment()
-        notifyPlayerVolume()
-    }
-
-    @Synchronized
-    fun setSpatialEnabled(enabled: Boolean) {
-        spatialEnabled = enabled
-        syncDspAttachment()
     }
 
     @Synchronized
@@ -326,7 +291,7 @@ object AudioEffectsManager {
     }
 
     internal fun effectivePreampOffsetDb(): Float {
-        val effBands = computeEffectiveTenBands(bandLevels, subBassBoostDb, spatialEnabled)
+        val effBands = computeEffectiveTenBands(bandLevels)
         val maxBoost = (effBands.maxOrNull() ?: 0f).coerceAtLeast(0f)
         val autoGainReduction = if (autoGainEnabled && maxBoost > 3.5f) {
             -((maxBoost - 3.5f) * 0.55f)
@@ -337,13 +302,12 @@ object AudioEffectsManager {
     }
 
     /**
-     * Combines the 10 user EQ sliders with a clean musical Sub-Bass low-shelf (without stacking
-     * Android's muddy legacy BassBoost effect) and subtle high-end air lift when Spatial is active.
+     * Returns the clamped 10-band EQ curve (-12..+12 dB) cleanly without hidden bass or spatial coloration.
      */
     internal fun computeEffectiveTenBands(
         uiBands: List<Float>,
-        subBassDb: Float,
-        spatial: Boolean
+        subBassDb: Float = 0f,
+        spatial: Boolean = false
     ): FloatArray {
         val cleanSub = subBassDb.coerceIn(0f, 10f)
         return FloatArray(UI_TARGET_FREQS_HZ.size) { idx ->
@@ -451,18 +415,6 @@ object AudioEffectsManager {
         } catch (_: Throwable) {}
     }
 
-    private fun applyVirtualizerSettings() {
-        val virt = virtualizer ?: return
-        try {
-            val useHwVirt = masterEnabled && spatialEnabled
-            virt.enabled = useHwVirt
-            @Suppress("DEPRECATION")
-            if (useHwVirt && virt.strengthSupported) {
-                virt.setStrength(550.toShort())
-            }
-        } catch (_: Throwable) {}
-    }
-
     private fun applyFallbackLoudnessSettings(positiveGainDb: Float) {
         val le = loudnessEnhancer ?: return
         try {
@@ -493,14 +445,6 @@ object AudioEffectsManager {
         loudnessEnhancer = null
     }
 
-    private fun releaseVirtualizerOnly() {
-        try {
-            virtualizer?.enabled = false
-            virtualizer?.release()
-        } catch (_: Throwable) {}
-        virtualizer = null
-    }
-
     private fun releaseFallbackEqAndLoudness() {
         releaseEqualizerOnly()
         releaseLoudnessOnly()
@@ -513,7 +457,6 @@ object AudioEffectsManager {
         }
         dynamicsProcessingHandle = null
         releaseFallbackEqAndLoudness()
-        releaseVirtualizerOnly()
     }
 
     /** Test helper to reset mutable state between unit tests. */
@@ -523,11 +466,9 @@ object AudioEffectsManager {
         dynamicsUnsupportedForSession = false
         isTvOutput = false
         currentAudioSessionId = C.AUDIO_SESSION_ID_UNSET
-        masterEnabled = true
+        masterEnabled = false
         bandLevels = List(10) { 0f }
         preampDb = 0f
-        subBassBoostDb = 0f
-        spatialEnabled = false
         autoGainEnabled = false
         replayGainEnabled = false
         replayGainMode = "Album Gain (Zachová dynamiku)"

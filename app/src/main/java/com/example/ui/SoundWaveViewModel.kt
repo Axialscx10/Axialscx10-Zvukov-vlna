@@ -27,7 +27,6 @@ import com.example.data.CachedLibrarySnapshot
 import com.example.data.CatalogCacheStore
 import com.example.data.CollectionDetail
 import com.example.data.GenreItem
-import com.example.data.HeadphoneProfile
 import com.example.data.LyricLine
 import com.example.data.NoTrack
 import com.example.data.OfflineManager
@@ -66,7 +65,6 @@ import androidx.compose.runtime.Immutable
 data class SoundWaveUiState(
     val currentScreen: AppScreen = AppScreen.HOME,
     val backStack: List<AppScreen> = emptyList(),
-    val showAutoEqModal: Boolean = false,
     val showScreenSwitcherSheet: Boolean = false,
     val showSleepTimerModal: Boolean = false,
     val sleepTimerRemainingSec: Int = 0,
@@ -148,21 +146,12 @@ data class SoundWaveUiState(
     val libraryError: String? = null,
 
     // Equalizer & DSP State
-    val eqMasterEnabled: Boolean = true,
+    val eqMasterEnabled: Boolean = false,
     val preampDb: Float = 0.0f,
-    val eqBands: List<Float> = SoundWaveCatalog.eqPresets["Power Metal / Heavy Metal"] ?: List(10) { 0f },
-    val activePresetName: String = "Power Metal / Heavy Metal",
-    val subBassBoostDb: Float = 0.0f,
-    val crossfeedEnabled: Boolean = false,
-    val autoGainEnabled: Boolean = true,
+    val eqBands: List<Float> = List(10) { 0f },
+    val activePresetName: String = "Audiofil Flat (Referenčný)",
+    val autoGainEnabled: Boolean = false,
 
-    // AutoEQ Headphone Calibration State
-    val autoEqSearchQuery: String = "",
-    val autoEqTargetCurve: String = "Všetky",
-    val selectedHeadphone: HeadphoneProfile = SoundWaveCatalog.headphoneProfiles[0],
-    val calibrationDryWetPct: Float = 100f,
-    val autoPreampEnabled: Boolean = true,
-    val subBassCompensationEnabled: Boolean = true,
 
     // Streaming Quality & ffmpeg Server Settings State
     val cellularTranscodingEnabled: Boolean = false,
@@ -264,8 +253,6 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         TrackPrefetchManager.enabled = initial.prefetchNextTracksEnabled
         AudioEffectsManager.setTvOutput(com.example.isTelevision(app))
         AudioEffectsManager.setAutoGainEnabled(initial.autoGainEnabled)
-        AudioEffectsManager.setSpatialEnabled(initial.crossfeedEnabled)
-        AudioEffectsManager.setSubBassBoost(initial.subBassBoostDb)
         AudioEffectsManager.setBands(initial.eqBands, initial.preampDb)
         AudioEffectsManager.setReplayGain(initial.replayGainEnabled, initial.replayGainPreampDb, initial.replayGainMode)
         AudioEffectsManager.setMasterEnabled(initial.eqMasterEnabled)
@@ -370,7 +357,19 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         val restoredDur = if (restoredTrack !== NoTrack) restoredTrack.durationSec * 1000L else 0L
         val restoredProgress = if (restoredDur > 0L) (lastPos.toFloat() / restoredDur).coerceIn(0f, 1f) else 0f
 
-        val savedPreset = settings.getString(SettingsStore.KEY_EQ_PRESET, "Power Metal / Heavy Metal")
+        // v38: one-time reset. Old builds shipped with an aggressive "Power Metal" EQ & limiter enabled by default
+        // (+4.5 dB bass / +4 dB highs + 4:1 limiter) which degraded sound on headphones & car audio. Start bit-transparent flat.
+        if (!settings.getBoolean(SettingsStore.KEY_EQ_RESET_V38, false)) {
+            settings.putBoolean(SettingsStore.KEY_EQ_MASTER, false)
+            settings.putString(SettingsStore.KEY_EQ_PRESET, "Audiofil Flat (Referenčný)")
+            settings.saveEqBands(List(10) { 0f })
+            settings.putFloat(SettingsStore.KEY_EQ_PREAMP, 0.0f)
+            settings.putBoolean(SettingsStore.KEY_AUTO_GAIN, false)
+            settings.putFloat(SettingsStore.KEY_SUB_BASS, 0.0f)
+            settings.putBoolean(SettingsStore.KEY_SPATIAL, false)
+            settings.putBoolean(SettingsStore.KEY_EQ_RESET_V38, true)
+        }
+        val savedPreset = settings.getString(SettingsStore.KEY_EQ_PRESET, "Audiofil Flat (Referenčný)")
         val defaultBands = SoundWaveCatalog.eqPresets[savedPreset] ?: List(10) { 0f }
         val savedBands = settings.loadEqBands(defaultBands)
         val savedCodec = settings.getString(SettingsStore.KEY_BACKEND_CODEC, "FLAC Stream")
@@ -394,13 +393,11 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             ),
             tvVisualizerModeId = settings.getString(SettingsStore.KEY_TV_VISUALIZER_MODE, "TESLA_VU"),
             prefetchNextTracksEnabled = prefetchEnabled,
-            eqMasterEnabled = settings.getBoolean(SettingsStore.KEY_EQ_MASTER, true),
+            eqMasterEnabled = settings.getBoolean(SettingsStore.KEY_EQ_MASTER, false),
             activePresetName = savedPreset,
             eqBands = savedBands,
             preampDb = settings.getFloat(SettingsStore.KEY_EQ_PREAMP, 0.0f),
-            subBassBoostDb = settings.getFloat(SettingsStore.KEY_SUB_BASS, 0.0f),
-            crossfeedEnabled = settings.getBoolean(SettingsStore.KEY_SPATIAL, false),
-            autoGainEnabled = settings.getBoolean(SettingsStore.KEY_AUTO_GAIN, true),
+            autoGainEnabled = settings.getBoolean(SettingsStore.KEY_AUTO_GAIN, false),
             replayGainEnabled = settings.getBoolean(SettingsStore.KEY_REPLAY_GAIN_ENABLED, false),
             replayGainMode = settings.getString(SettingsStore.KEY_REPLAY_GAIN_MODE, "Album Gain (Zachová dynamiku)"),
             replayGainPreampDb = settings.getFloat(SettingsStore.KEY_REPLAY_GAIN_PREAMP, 0.0f),
@@ -547,10 +544,6 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun navigateBack(): Boolean {
         val current = _uiState.value
-        if (current.showAutoEqModal) {
-            _uiState.update { it.copy(showAutoEqModal = false) }
-            return true
-        }
         if (current.showScreenSwitcherSheet) {
             _uiState.update { it.copy(showScreenSwitcherSheet = false) }
             return true
@@ -580,10 +573,6 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
             return true
         }
         return false
-    }
-
-    fun setShowAutoEqModal(show: Boolean) {
-        _uiState.update { it.copy(showAutoEqModal = show) }
     }
 
     fun setShowScreenSwitcherSheet(show: Boolean) {
@@ -1751,29 +1740,22 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectEqPreset(presetName: String) {
         val values = SoundWaveCatalog.eqPresets[presetName] ?: return
+        val hasShaping = values.any { kotlin.math.abs(it) > 0.05f }
+        val nextMaster = if (hasShaping) true else _uiState.value.eqMasterEnabled
         settings.saveEqBands(values)
         settings.putString(SettingsStore.KEY_EQ_PRESET, presetName)
+        if (nextMaster != _uiState.value.eqMasterEnabled) {
+            settings.putBoolean(SettingsStore.KEY_EQ_MASTER, nextMaster)
+        }
         _uiState.update {
             it.copy(
+                eqMasterEnabled = nextMaster,
                 eqBands = values,
                 activePresetName = presetName
             )
         }
+        AudioEffectsManager.setMasterEnabled(nextMaster)
         AudioEffectsManager.setBands(values, _uiState.value.preampDb)
-    }
-
-    fun setSubBassBoostDb(value: Float) {
-        val rounded = (Math.round(value * 2f) / 2f).coerceIn(0f, 10f)
-        settings.putFloat(SettingsStore.KEY_SUB_BASS, rounded)
-        _uiState.update { it.copy(subBassBoostDb = rounded) }
-        AudioEffectsManager.setSubBassBoost(rounded)
-    }
-
-    fun toggleCrossfeed(enabled: Boolean) {
-        settings.putBoolean(SettingsStore.KEY_SPATIAL, enabled)
-        _uiState.update { it.copy(crossfeedEnabled = enabled) }
-        AudioEffectsManager.setSpatialEnabled(enabled)
-        showMessage(if (enabled) "Priestorový 3D zvuk (Virtualizer) zapnutý." else "Priestorový 3D zvuk vypnutý.")
     }
 
     fun setTvVisualizerMode(modeId: String) {
@@ -1786,123 +1768,6 @@ class SoundWaveViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update { it.copy(autoGainEnabled = enabled) }
         AudioEffectsManager.setAutoGainEnabled(enabled)
         showMessage(if (enabled) "Ochrana proti chrčaniu (Limiter + Auto-Gain) zapnutá." else "Ochrana proti chrčaniu vypnutá.")
-    }
-
-    // AutoEQ Modal
-    fun setAutoEqSearchQuery(query: String) {
-        val q = query.trim()
-        val selectedCurve = _uiState.value.autoEqTargetCurve
-        val matched = if (q.length >= 2) {
-            SoundWaveCatalog.headphoneProfiles.firstOrNull {
-                val queryHit = it.name.contains(q, ignoreCase = true) ||
-                    it.targetInfo.contains(q, ignoreCase = true) ||
-                    it.id.contains(q, ignoreCase = true)
-                val curveHit = selectedCurve == "Všetky" || it.targetInfo.contains(selectedCurve, ignoreCase = true)
-                queryHit && curveHit
-            }
-        } else null
-        _uiState.update { st ->
-            if (matched != null) {
-                st.copy(
-                    autoEqSearchQuery = query,
-                    selectedHeadphone = matched
-                )
-            } else {
-                st.copy(autoEqSearchQuery = query)
-            }
-        }
-    }
-
-    fun setAutoEqTargetCurve(target: String) {
-        _uiState.update { it.copy(autoEqTargetCurve = target) }
-    }
-
-    private fun computeCalibratedAutoEqBands(
-        profile: HeadphoneProfile,
-        dryWetPct: Float,
-        subBassComp: Boolean
-    ): List<Float> {
-        val scale = (dryWetPct / 100f).coerceIn(0f, 1f)
-        return profile.eqBands.mapIndexed { idx, db ->
-            val subExtra = if (subBassComp) {
-                when (idx) {
-                    0 -> 2.5f
-                    1 -> 1.5f
-                    2 -> 0.5f
-                    else -> 0f
-                }
-            } else 0f
-            val v = (db + subExtra) * scale
-            (Math.round(v * 2f) / 2f).coerceIn(-12f, 12f)
-        }
-    }
-
-    fun selectHeadphoneProfile(profile: HeadphoneProfile) {
-        val preampVal = profile.preampDb.replace("dB", "").trim().toFloatOrNull() ?: -5.5f
-        val state = _uiState.value
-        val calibratedBands = computeCalibratedAutoEqBands(
-            profile = profile,
-            dryWetPct = state.calibrationDryWetPct,
-            subBassComp = state.subBassCompensationEnabled
-        )
-        val finalPreamp = if (state.autoPreampEnabled) preampVal else state.preampDb
-        val presetTitle = "AutoEQ: ${profile.name}"
-        settings.putBoolean(SettingsStore.KEY_EQ_MASTER, true)
-        settings.saveEqBands(calibratedBands)
-        settings.putFloat(SettingsStore.KEY_EQ_PREAMP, finalPreamp)
-        settings.putString(SettingsStore.KEY_EQ_PRESET, presetTitle)
-        _uiState.update {
-            it.copy(
-                eqMasterEnabled = true,
-                selectedHeadphone = profile,
-                eqBands = calibratedBands,
-                preampDb = finalPreamp,
-                activePresetName = presetTitle
-            )
-        }
-        AudioEffectsManager.setMasterEnabled(true)
-        AudioEffectsManager.setBands(calibratedBands, finalPreamp)
-    }
-
-    fun setCalibrationDryWet(pct: Float) {
-        _uiState.update { it.copy(calibrationDryWetPct = pct.coerceIn(0f, 100f)) }
-    }
-
-    fun toggleAutoPreamp(enabled: Boolean) {
-        _uiState.update { it.copy(autoPreampEnabled = enabled) }
-    }
-
-    fun toggleSubBassCompensation(enabled: Boolean) {
-        _uiState.update { it.copy(subBassCompensationEnabled = enabled) }
-    }
-
-    fun applyAutoEqProfileToDsp() {
-        val state = _uiState.value
-        val profile = state.selectedHeadphone
-        val preampVal = profile.preampDb.replace("dB", "").trim().toFloatOrNull() ?: -5.5f
-        val calibratedBands = computeCalibratedAutoEqBands(
-            profile = profile,
-            dryWetPct = state.calibrationDryWetPct,
-            subBassComp = state.subBassCompensationEnabled
-        )
-        val finalPreamp = if (state.autoPreampEnabled) preampVal else state.preampDb
-        val presetTitle = "AutoEQ: ${profile.name}"
-        settings.putBoolean(SettingsStore.KEY_EQ_MASTER, true)
-        settings.saveEqBands(calibratedBands)
-        settings.putFloat(SettingsStore.KEY_EQ_PREAMP, finalPreamp)
-        settings.putString(SettingsStore.KEY_EQ_PRESET, presetTitle)
-        _uiState.update {
-            it.copy(
-                eqMasterEnabled = true,
-                eqBands = calibratedBands,
-                preampDb = finalPreamp,
-                activePresetName = presetTitle,
-                showAutoEqModal = false
-            )
-        }
-        AudioEffectsManager.setMasterEnabled(true)
-        AudioEffectsManager.setBands(calibratedBands, finalPreamp)
-        showMessage("Kalibračný profil „${profile.name}“ (${profile.preampDb}) bol aplikovaný do zvuku.")
     }
 
     // ---------------------------------------------------------------------------------------------

@@ -166,7 +166,6 @@ fun SoundWaveApp(
         enabled = (uiState.currentScreen != AppScreen.HOME &&
             !(uiState.currentScreen == AppScreen.SERVER_LOGIN && !uiState.isLoggedIn)) ||
             uiState.showOnboarding ||
-            uiState.showAutoEqModal ||
             uiState.showScreenSwitcherSheet ||
             uiState.showSleepTimerModal ||
             uiState.trackMenuTarget != null
@@ -176,7 +175,6 @@ fun SoundWaveApp(
             uiState.showSleepTimerModal -> viewModel.setShowSleepTimerModal(false)
             uiState.trackMenuTarget != null -> viewModel.setTrackMenuTarget(null)
             uiState.showScreenSwitcherSheet -> viewModel.setShowScreenSwitcherSheet(false)
-            uiState.showAutoEqModal -> viewModel.setShowAutoEqModal(false)
             else -> viewModel.navigateBack()
         }
     }
@@ -480,18 +478,7 @@ fun SoundWaveApp(
                                 onResetFlat = { viewModel.resetEqFlat() },
                                 onInvertBands = { viewModel.invertEqBands() },
                                 onSelectPreset = { viewModel.selectEqPreset(it) },
-                                onOpenAutoEqModal = { viewModel.setShowAutoEqModal(true) },
-                                onCloseAutoEqModal = { viewModel.setShowAutoEqModal(false) },
-                                onSubBassBoostChange = { viewModel.setSubBassBoostDb(it) },
-                                onToggleCrossfeed = { viewModel.toggleCrossfeed(it) },
                                 onToggleAutoGain = { viewModel.toggleAutoGain(it) },
-                                onAutoEqSearchChange = { viewModel.setAutoEqSearchQuery(it) },
-                                onAutoEqTargetCurveSelect = { viewModel.setAutoEqTargetCurve(it) },
-                                onSelectHeadphoneProfile = { viewModel.selectHeadphoneProfile(it) },
-                                onCalibrationDryWetChange = { viewModel.setCalibrationDryWet(it) },
-                                onToggleAutoPreamp = { viewModel.toggleAutoPreamp(it) },
-                                onToggleSubBassCompensation = { viewModel.toggleSubBassCompensation(it) },
-                                onApplyAutoEqToDsp = { viewModel.applyAutoEqProfileToDsp() },
                                 onToggleMaster = { viewModel.toggleEqMaster(it) }
                             )
                         }
@@ -599,12 +586,7 @@ fun SoundWaveApp(
             QuickScreenSwitcherModal(
                 currentScreen = uiState.currentScreen,
                 onSelectScreen = { screen ->
-                    viewModel.setShowAutoEqModal(false)
                     viewModel.navigateTo(screen)
-                },
-                onOpenAutoEq = {
-                    viewModel.navigateTo(AppScreen.EQUALIZER)
-                    viewModel.setShowAutoEqModal(true)
                 },
                 onDismiss = { viewModel.setShowScreenSwitcherSheet(false) },
                 onLogout = if (uiState.isLoggedIn) {

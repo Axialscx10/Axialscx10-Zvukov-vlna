@@ -159,7 +159,12 @@ class ExampleRobolectricTest {
     val fx = com.example.playback.AudioEffectsManager
     fx.resetForTest()
     try {
-      // Flat EQ with negative preamp -> bypassed AudioEffect, single volume attenuation in ExoPlayer
+      // Out of the box, EQ is OFF -> pure bit-transparent bypass and unity player volume
+      assertFalse(fx.needsDspAttachment())
+      assertEquals(1.0f, fx.computePlayerVolume(), 0.001f)
+
+      // Enable master EQ with flat curve and negative preamp -> bypassed AudioEffect, single volume attenuation in ExoPlayer
+      fx.setMasterEnabled(true)
       fx.setBands(List(10) { 0f }, -6f)
       assertFalse(fx.needsDspAttachment())
       val vol = fx.computePlayerVolume()
@@ -181,11 +186,9 @@ class ExampleRobolectricTest {
       assertTrue("Expected 31Hz to boost first HW band, got ${mapped[0]}", mapped[0] > 2.0f)
       assertTrue("Expected 500Hz to lift 910Hz HW band, got ${mapped[2]}", mapped[2] > 1.0f)
 
-      // Sub-bass low-shelf shapes 31 Hz > 62 Hz > 125 Hz cleanly without altering mids (>= 250 Hz)
-      val subEff = fx.computeEffectiveTenBands(List(10) { 0f }, subBassDb = 6f, spatial = false)
-      assertTrue(subEff[0] > subEff[1] && subEff[1] > subEff[2] && subEff[2] > 0.5f)
-      assertEquals(0f, subEff[3], 0.001f)
-      assertEquals(0f, subEff[5], 0.001f)
+      // Poweramp-style "Jemné basy" preset is available with exact clean curve
+      val softBass = com.example.data.SoundWaveCatalog.eqPresets["Jemné basy"]
+      assertEquals(listOf(3.0f, 3.0f, 3.0f, 0.0f, -3.0f, -3.0f, 0.0f, 0.0f, 0.0f, 0.0f), softBass)
 
       // On Android TV output, DynamicsProcessing is bypassed so HDMI/ARC HALs never mute audio
       fx.setTvOutput(true)

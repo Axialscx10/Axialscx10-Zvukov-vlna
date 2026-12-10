@@ -282,7 +282,6 @@ fun TvAudioVisualizerCanvas(
     accentColor: Color,
     secondaryColor: Color,
     eqBands: List<Float>,
-    subBassBoostDb: Float,
     trackSeed: Int,
     modifier: Modifier = Modifier
 ) {
@@ -370,9 +369,8 @@ fun TvAudioVisualizerCanvas(
                         val rawBand = liveBands16[b0] * (1f - frac) + liveBands16[b0 + 1] * frac
                         val eqIdx = (norm * (eqBands.size - 1)).toInt().coerceIn(0, (eqBands.size - 1).coerceAtLeast(0))
                         val eqDb = if (eqBands.isNotEmpty()) eqBands[eqIdx] else 0f
-                        val subTrim = if (norm < 0.18f && subBassBoostDb > 0.1f) 1f + (subBassBoostDb / 30f) else 1f
                         val eqTrim = (1f + eqDb / 30f).coerceIn(0.7f, 1.35f)
-                        (rawBand * eqTrim * subTrim).coerceIn(0.02f, 0.98f)
+                        (rawBand * eqTrim).coerceIn(0.02f, 0.98f)
                     }
 
                     val prev = smoothLevels[i]
@@ -2598,7 +2596,6 @@ fun TvNowPlayingVisualizerStage(
                     accentColor = accentColor,
                     secondaryColor = SecondaryFixed,
                     eqBands = uiState.eqBands,
-                    subBassBoostDb = uiState.subBassBoostDb,
                     trackSeed = trackSeed,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2642,7 +2639,6 @@ fun TvNowPlayingVisualizerStage(
                     accentColor = accentColor,
                     secondaryColor = SecondaryFixed,
                     eqBands = uiState.eqBands,
-                    subBassBoostDb = uiState.subBassBoostDb,
                     trackSeed = trackSeed,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -2933,7 +2929,6 @@ fun TvFullscreenVisualizerOverlay(
             accentColor = accentColor,
             secondaryColor = SecondaryFixed,
             eqBands = uiState.eqBands,
-            subBassBoostDb = uiState.subBassBoostDb,
             trackSeed = trackSeed,
             modifier = canvasPaddingModifier
         )
