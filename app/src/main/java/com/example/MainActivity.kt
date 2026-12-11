@@ -110,7 +110,9 @@ class MainActivity : ComponentActivity() {
                 MyApplicationTheme(themeMode = uiState.themeMode) {
                     val isDarkTheme = LocalSoundWaveColors.current.isDark
                     val view = LocalView.current
-                    val keepScreenAwake = isTvDevice || uiState.isPlaying || uiState.currentScreen == AppScreen.NOW_PLAYING
+                    // Keep screen awake ONLY on Android TV / Google TV (so TCL Eco dimming & screensaver
+                    // never interrupt visualizers); phones keep normal system screen timeout to save battery.
+                    val keepScreenAwake = isTvDevice
 
                     DisposableEffect(view, keepScreenAwake) {
                         view.keepScreenOn = keepScreenAwake
@@ -124,15 +126,14 @@ class MainActivity : ComponentActivity() {
                         onDispose {
                             if (!isTvDevice) {
                                 view.keepScreenOn = false
+                                runCatching { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
                             }
                         }
                     }
 
-                    // TCL / Google TV Anti-Eco & Anti-Auto-Standby Heartbeat:
-                    // Periodically notifies the Activity window & PowerManager that the user session
-                    // is actively watching/listening so TCL Eco panel dimming and 15-min no-signal standby never trigger.
-                    LaunchedEffect(isTvDevice, uiState.isPlaying, keepScreenAwake) {
-                        if (keepScreenAwake) {
+                    // TCL / Google TV Anti-Eco & Anti-Auto-Standby Heartbeat (TV only):
+                    LaunchedEffect(isTvDevice, uiState.isPlaying) {
+                        if (isTvDevice) {
                             while (true) {
                                 runCatching {
                                     view.keepScreenOn = true
