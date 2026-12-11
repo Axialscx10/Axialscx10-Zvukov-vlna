@@ -63,6 +63,8 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.Surface
 
 import android.content.Context
+import android.view.WindowManager
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 
 fun isTelevision(context: Context): Boolean {
@@ -90,6 +92,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val isTvDevice = isTelevision(this)
+        if (isTvDevice) {
+            runCatching {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
         try {
             enableEdgeToEdge()
         } catch (_: Throwable) {
@@ -102,6 +110,40 @@ class MainActivity : ComponentActivity() {
                 MyApplicationTheme(themeMode = uiState.themeMode) {
                     val isDarkTheme = LocalSoundWaveColors.current.isDark
                     val view = LocalView.current
+                    val keepScreenAwake = isTvDevice || uiState.isPlaying || uiState.currentScreen == AppScreen.NOW_PLAYING
+
+                    DisposableEffect(view, keepScreenAwake) {
+                        view.keepScreenOn = keepScreenAwake
+                        runCatching {
+                            if (keepScreenAwake) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
+                        }
+                        onDispose {
+                            if (!isTvDevice) {
+                                view.keepScreenOn = false
+                            }
+                        }
+                    }
+
+                    // TCL / Google TV Anti-Eco & Anti-Auto-Standby Heartbeat:
+                    // Periodically notifies the Activity window & PowerManager that the user session
+                    // is actively watching/listening so TCL Eco panel dimming and 15-min no-signal standby never trigger.
+                    LaunchedEffect(isTvDevice, uiState.isPlaying, keepScreenAwake) {
+                        if (keepScreenAwake) {
+                            while (true) {
+                                runCatching {
+                                    view.keepScreenOn = true
+                                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                    onUserInteraction()
+                                }
+                                delay(45_000L)
+                            }
+                        }
+                    }
+
                     SideEffect {
                         runCatching {
                             val controller = WindowCompat.getInsetsController(window, view)
